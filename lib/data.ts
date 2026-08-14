@@ -1,172 +1,222 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
-import { getDatabase } from "./server/database";
-import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, ShoppingItem, ShoppingList, ItemDraft } from "./types";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, ShoppingItem, ShoppingList, ItemDraft } from "@/lib/types";
 
-export type { ItemDraft } from "./types";
+export type { ItemDraft } from "@/lib/types";
 
 const listColumns = "id, household_id, title, status, note, created_by, completed_by, created_at, updated_at, completed_at";
 const itemColumns = "id, shopping_list_id, name, quantity, unit, category, note, is_purchased, added_by, purchased_by, created_at, updated_at, purchased_at";
-const qualifiedItemColumns = itemColumns.split(", ").map((column) => `shopping_items.${column}`).join(", ");
 
-function listWithProfiles(row: ShoppingList) {
-  const database = getDatabase();
-  const profiles = database.prepare("SELECT id, display_name FROM users WHERE id IN (?, ?)").all(row.created_by, row.completed_by ?? "") as Profile[];
-  const map = new Map(profiles.map((profile) => [profile.id, profile]));
-  return { ...row, created_by_profile: map.get(row.created_by), completed_by_profile: row.completed_by ? map.get(row.completed_by) ?? null : null };
+type SupabaseClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
+
+async function cleanupOldData(supabase: SupabaseClient) {
+  await supabase.rpc("cleanup_old_shopping_data");
 }
 
-function itemWithProfiles(row: ShoppingItem) {
-  const database = getDatabase();
-  const profiles = database.prepare("SELECT id, display_name FROM users WHERE id IN (?, ?)").all(row.added_by, row.purchased_by ?? "") as Profile[];
-  const map = new Map(profiles.map((profile) => [profile.id, profile]));
-  return { ...row, is_purchased: Boolean(row.is_purchased), added_by_profile: map.get(row.added_by), purchased_by_profile: row.purchased_by ? map.get(row.purchased_by) ?? null : null };
+async function profilesById(supabase: SupabaseClient, ids: (string | null | undefined)[]) {
+  const uniqueIds = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  if (!uniqueIds.length) return new Map<string, Profile>();
+  const { data } = await supabase.from("profiles").select("id, display_name").in("id", uniqueIds);
+  return new Map((data ?? []).map((profile) => [profile.id, profile as Profile]));
 }
 
-export function getHousehold(userId: string): Household | null {
-  return (getDatabase().prepare(`
-    SELECT h.id, h.name, h.access_code, h.owner_id, h.created_at
-    FROM household_members m JOIN households h ON h.id = m.household_id
-    WHERE m.user_id = ? LIMIT 1
-  `).get(userId) as Household | undefined) ?? null;
+async function listWithProfiles(supabase: SupabaseClient, row: ShoppingList) {
+  const profiles = await profilesById(supabase, [row.created_by, row.completed_by]);
+  return {
+    ...row,
+    created_by_profile: profiles.get(row.created_by),
+    completed_by_profile: row.completed_by ? profiles.get(row.completed_by) ?? null : null,
+  };
 }
 
-export function getMembers(householdId: string): HouseholdMember[] {
-  return getDatabase().prepare(`
-    SELECT m.household_id, u.id, u.display_name, m.role, m.created_at
-    FROM household_members m JOIN users u ON u.id = m.user_id
-    WHERE m.household_id = ? ORDER BY m.created_at
-  `).all(householdId) as HouseholdMember[];
+async function itemWithProfiles(supabase: SupabaseClient, row: ShoppingItem) {
+  const profiles = await profilesById(supabase, [row.added_by, row.purchased_by]);
+  return {
+    ...row,
+    is_purchased: Boolean(row.is_purchased),
+    added_by_profile: profiles.get(row.added_by),
+    purchased_by_profile: row.purchased_by ? profiles.get(row.purchased_by) ?? null : null,
+  };
 }
 
-function makeAccessCode() {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  return Array.from({ length: 8 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
+export async function getHousehold(userId: string): Promise<Household | null> {
+  const supabase = await createSupabaseServerClient();
+  await cleanupOldData(supabase);
+  const { data } = await supabase.from("household_members").select("households(id, name, access_code, owner_id, created_at)").eq("user_id", userId).limit(1).maybeSingle();
+  return (data?.households as Household | null | undefined) ?? null;
 }
 
-export function createHouseholdForFirstUser(userId: string) {
-  const database = getDatabase();
-  const existing = getHousehold(userId);
-  if (existing) return existing;
-  const anyHousehold = database.prepare("SELECT id FROM households LIMIT 1").get();
-  if (anyHousehold) throw new Error("La casa ya existe. Únete usando su código de acceso.");
-  const household: Household = { id: randomUUID(), name: "Mi casa", access_code: makeAccessCode(), owner_id: userId, created_at: new Date().toISOString() };
-  const transaction = database.transaction(() => {
-    database.prepare("INSERT INTO households (id, name, access_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)").run(household.id, household.name, household.access_code, household.owner_id, household.created_at);
-    database.prepare("INSERT INTO household_members (household_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(household.id, userId, household.created_at);
+export async function getMembers(householdId: string): Promise<HouseholdMember[]> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("household_members").select("household_id, user_id, role, created_at").eq("household_id", householdId).order("created_at");
+  if (error) throw error;
+  const profiles = await profilesById(supabase, (data ?? []).map((member) => member.user_id));
+  return (data ?? []).map((member) => {
+    const profile = profiles.get(member.user_id);
+    return { household_id: member.household_id, id: member.user_id, display_name: profile?.display_name ?? null, role: member.role, created_at: member.created_at } as HouseholdMember;
   });
-  transaction();
-  return household;
 }
 
-export function joinHouseholdByAccessCode(userId: string, accessCode: string) {
-  const database = getDatabase();
-  const household = database.prepare("SELECT id, name, access_code, owner_id, created_at FROM households WHERE access_code = ? COLLATE NOCASE").get(accessCode.trim().toUpperCase()) as Household | undefined;
-  if (!household) throw new Error("El código de acceso no existe.");
-  database.prepare("INSERT OR IGNORE INTO household_members (household_id, user_id, role, created_at) VALUES (?, ?, 'member', ?)").run(household.id, userId, new Date().toISOString());
-  return household;
+export async function createHouseholdForFirstUser() {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.rpc("create_main_household");
+  if (error) throw new Error(error.message.includes("already exists") ? "La casa ya existe. Únete usando su código de acceso." : error.message);
+  return data as Household;
 }
 
-export function getOrCreateActiveList(householdId: string, userId: string): ShoppingList {
-  const database = getDatabase();
-  const active = database.prepare(`SELECT ${listColumns} FROM shopping_lists WHERE household_id = ? AND status = 'active' LIMIT 1`).get(householdId) as ShoppingList | undefined;
-  if (active) return listWithProfiles(active);
+export async function joinHouseholdByAccessCode(accessCode: string) {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.rpc("join_household_by_code", { p_access_code: accessCode.trim().toUpperCase() });
+  if (error) throw new Error(error.message.includes("not found") ? "El código de acceso no existe." : error.message);
+  return data as Household;
+}
+
+export async function getOrCreateActiveList(householdId: string, userId: string): Promise<ShoppingList> {
+  const supabase = await createSupabaseServerClient();
+  const { data: active, error } = await supabase.from("shopping_lists").select(listColumns).eq("household_id", householdId).eq("status", "active").limit(1).maybeSingle();
+  if (error) throw error;
+  if (active) return listWithProfiles(supabase, active as ShoppingList);
+
   const now = new Date().toISOString();
-  const list: ShoppingList = { id: randomUUID(), household_id: householdId, title: `Mandado del ${new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "long" }).format(new Date())}`, status: "active", note: null, created_by: userId, completed_by: null, created_at: now, updated_at: now, completed_at: null };
-  database.prepare(`INSERT INTO shopping_lists (${listColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(list.id, list.household_id, list.title, list.status, list.note, list.created_by, list.completed_by, list.created_at, list.updated_at, list.completed_at);
-  return listWithProfiles(list);
+  const list = {
+    household_id: householdId,
+    title: `Mandado del ${new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "long" }).format(new Date())}`,
+    status: "active" as const,
+    note: null,
+    created_by: userId,
+    completed_by: null,
+    created_at: now,
+    updated_at: now,
+    completed_at: null,
+  };
+  const inserted = await supabase.from("shopping_lists").insert(list).select(listColumns).single();
+  if (inserted.error?.code === "23505") {
+    const retry = await supabase.from("shopping_lists").select(listColumns).eq("household_id", householdId).eq("status", "active").single();
+    if (retry.error) throw retry.error;
+    return listWithProfiles(supabase, retry.data as ShoppingList);
+  }
+  if (inserted.error) throw inserted.error;
+  return listWithProfiles(supabase, inserted.data as ShoppingList);
 }
 
-export function getItems(listId: string, includePurchased = true): ShoppingItem[] {
-  const purchasedFilter = includePurchased ? "" : " AND is_purchased = 0";
-  const rows = getDatabase().prepare(`SELECT ${itemColumns} FROM shopping_items WHERE shopping_list_id = ?${purchasedFilter} ORDER BY is_purchased ASC, created_at ASC`).all(listId) as ShoppingItem[];
-  return rows.map(itemWithProfiles);
+export async function getItems(listId: string, includePurchased = true): Promise<ShoppingItem[]> {
+  const supabase = await createSupabaseServerClient();
+  let query = supabase.from("shopping_items").select(itemColumns).eq("shopping_list_id", listId).order("is_purchased", { ascending: true }).order("created_at", { ascending: true });
+  if (!includePurchased) query = query.eq("is_purchased", false);
+  const { data, error } = await query;
+  if (error) throw error;
+  return Promise.all((data ?? []).map((row) => itemWithProfiles(supabase, row as ShoppingItem)));
 }
 
-export function addItem(listId: string, userId: string, draft: ItemDraft) {
-  const database = getDatabase();
+export async function addItem(listId: string, userId: string, draft: ItemDraft) {
+  const supabase = await createSupabaseServerClient();
   const now = new Date().toISOString();
-  const item = { id: randomUUID(), shopping_list_id: listId, ...draft, is_purchased: 0, added_by: userId, purchased_by: null, created_at: now, updated_at: now, purchased_at: null };
-  database.prepare(`INSERT INTO shopping_items (${itemColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(item.id, item.shopping_list_id, item.name, item.quantity, item.unit, item.category, item.note, item.is_purchased, item.added_by, item.purchased_by, item.created_at, item.updated_at, item.purchased_at);
-  database.prepare("UPDATE shopping_lists SET updated_at = ? WHERE id = ?").run(now, listId);
-  return itemWithProfiles(database.prepare(`SELECT ${itemColumns} FROM shopping_items WHERE id = ?`).get(item.id) as ShoppingItem);
+  const { data, error } = await supabase.from("shopping_items").insert({ shopping_list_id: listId, ...draft, is_purchased: false, added_by: userId, purchased_by: null, created_at: now, updated_at: now, purchased_at: null }).select(itemColumns).single();
+  if (error) throw error;
+  await supabase.from("shopping_lists").update({ updated_at: now }).eq("id", listId);
+  return itemWithProfiles(supabase, data as ShoppingItem);
 }
 
-export function updateItem(itemId: string, changes: Partial<ItemDraft>) {
-  const allowed = Object.entries(changes).filter(([key, value]) => ["name", "quantity", "unit", "category", "note"].includes(key) && value !== undefined);
-  if (!allowed.length) return getDatabase().prepare(`SELECT ${itemColumns} FROM shopping_items WHERE id = ?`).get(itemId) as ShoppingItem;
+export async function updateItem(itemId: string, changes: Partial<ItemDraft>) {
+  const allowed = Object.fromEntries(Object.entries(changes).filter(([key, value]) => ["name", "quantity", "unit", "category", "note"].includes(key) && value !== undefined));
+  const supabase = await createSupabaseServerClient();
+  if (!Object.keys(allowed).length) {
+    const current = await supabase.from("shopping_items").select(itemColumns).eq("id", itemId).single();
+    if (current.error) throw current.error;
+    return itemWithProfiles(supabase, current.data as ShoppingItem);
+  }
+  const { data, error } = await supabase.from("shopping_items").update({ ...allowed, updated_at: new Date().toISOString() }).eq("id", itemId).select(itemColumns).single();
+  if (error) throw error;
+  return itemWithProfiles(supabase, data as ShoppingItem);
+}
+
+export async function setItemPurchased(itemId: string, userId: string, purchasedAt: string) {
+  const supabase = await createSupabaseServerClient();
+  const current = await supabase.from("shopping_items").select("is_purchased").eq("id", itemId).single();
+  if (current.error) throw new Error("Producto no encontrado.");
+  const purchased = !Boolean(current.data.is_purchased);
+  const { data, error } = await supabase.from("shopping_items").update({ is_purchased: purchased, purchased_at: purchased ? purchasedAt : null, purchased_by: purchased ? userId : null, updated_at: new Date().toISOString() }).eq("id", itemId).select(itemColumns).single();
+  if (error) throw error;
+  return itemWithProfiles(supabase, data as ShoppingItem);
+}
+
+export async function removeItem(itemId: string) {
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.from("shopping_items").delete().eq("id", itemId);
+  if (error) throw error;
+}
+
+export async function completeList(listId: string, userId: string) {
+  const supabase = await createSupabaseServerClient();
   const now = new Date().toISOString();
-  const assignments = allowed.map(([key]) => `${key} = ?`).join(", ");
-  getDatabase().prepare(`UPDATE shopping_items SET ${assignments}, updated_at = ? WHERE id = ?`).run(...allowed.map(([, value]) => value), now, itemId);
-  return itemWithProfiles(getDatabase().prepare(`SELECT ${itemColumns} FROM shopping_items WHERE id = ?`).get(itemId) as ShoppingItem);
+  const { error } = await supabase.from("shopping_lists").update({ status: "completed", completed_at: now, completed_by: userId, updated_at: now }).eq("id", listId).eq("status", "active");
+  if (error) throw error;
 }
 
-export function setItemPurchased(itemId: string, userId: string, purchasedAt: string) {
-  const database = getDatabase();
-  const current = database.prepare("SELECT is_purchased FROM shopping_items WHERE id = ?").get(itemId) as { is_purchased: number } | undefined;
-  if (!current) throw new Error("Producto no encontrado.");
-  const purchased = !Boolean(current.is_purchased);
-  const now = new Date().toISOString();
-  database.prepare("UPDATE shopping_items SET is_purchased = ?, purchased_at = ?, purchased_by = ?, updated_at = ? WHERE id = ?").run(purchased ? 1 : 0, purchased ? purchasedAt : null, purchased ? userId : null, now, itemId);
-  return itemWithProfiles(database.prepare(`SELECT ${itemColumns} FROM shopping_items WHERE id = ?`).get(itemId) as ShoppingItem);
+export async function listCompleted(householdId: string) {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("shopping_lists").select(listColumns).eq("household_id", householdId).eq("status", "completed").order("completed_at", { ascending: false });
+  if (error) throw error;
+  return Promise.all((data ?? []).map((row) => listWithProfiles(supabase, row as ShoppingList)));
 }
 
-export function removeItem(itemId: string) {
-  getDatabase().prepare("DELETE FROM shopping_items WHERE id = ?").run(itemId);
-}
-
-export function completeList(listId: string, userId: string) {
-  const now = new Date().toISOString();
-  getDatabase().prepare("UPDATE shopping_lists SET status = 'completed', completed_at = ?, completed_by = ?, updated_at = ? WHERE id = ? AND status = 'active'").run(now, userId, now, listId);
-}
-
-export function listCompleted(householdId: string) {
-  const rows = getDatabase().prepare(`SELECT ${listColumns} FROM shopping_lists WHERE household_id = ? AND status = 'completed' ORDER BY completed_at DESC`).all(householdId) as ShoppingList[];
-  return rows.map(listWithProfiles);
-}
-
-export function listPurchaseHistory(householdId: string): PurchaseHistoryItem[] {
-  const rows = getDatabase().prepare(`
-    SELECT ${qualifiedItemColumns}, shopping_lists.title AS list_title
-    FROM shopping_items JOIN shopping_lists ON shopping_lists.id = shopping_items.shopping_list_id
-    WHERE shopping_lists.household_id = ? AND shopping_items.is_purchased = 1 AND shopping_items.purchased_at IS NOT NULL
-    ORDER BY shopping_items.purchased_at DESC
-  `).all(householdId) as PurchaseHistoryItem[];
-  return rows.map(itemWithProfiles) as PurchaseHistoryItem[];
-}
-
-export function reuseList(sourceListId: string, householdId: string, userId: string) {
-  const sourceItems = getItems(sourceListId);
-  const activeList = getOrCreateActiveList(householdId, userId);
-  const currentNames = new Set(getItems(activeList.id).map((item) => item.name.trim().toLocaleLowerCase()));
-  const database = getDatabase();
-  const insert = database.prepare(`INSERT INTO shopping_items (${itemColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, NULL)`);
-  const now = new Date().toISOString();
-  const transaction = database.transaction(() => sourceItems.forEach((item) => {
-    const key = item.name.trim().toLocaleLowerCase();
-    if (currentNames.has(key)) return;
-    currentNames.add(key);
-    insert.run(randomUUID(), activeList.id, item.name, item.quantity, item.unit, item.category, item.note ?? "", userId, now, now);
+export async function listPurchaseHistory(householdId: string): Promise<PurchaseHistoryItem[]> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("shopping_items").select(`${itemColumns}, shopping_lists!inner(title, household_id)`).eq("shopping_lists.household_id", householdId).eq("is_purchased", true).not("purchased_at", "is", null).order("purchased_at", { ascending: false });
+  if (error) throw error;
+  return Promise.all((data ?? []).map(async (row) => {
+    const list = Array.isArray(row.shopping_lists) ? row.shopping_lists[0] : row.shopping_lists;
+    const item = await itemWithProfiles(supabase, row as ShoppingItem);
+    return { ...item, list_title: list?.title ?? "Lista" } as PurchaseHistoryItem;
   }));
-  transaction();
+}
+
+export async function reuseList(sourceListId: string, householdId: string, userId: string) {
+  const sourceItems = await getItems(sourceListId);
+  const activeList = await getOrCreateActiveList(householdId, userId);
+  const currentItems = await getItems(activeList.id);
+  const currentNames = new Set(currentItems.map((item) => item.name.trim().toLocaleLowerCase()));
+  const now = new Date().toISOString();
+  const rows = sourceItems.flatMap((item) => {
+    const key = item.name.trim().toLocaleLowerCase();
+    if (currentNames.has(key)) return [];
+    currentNames.add(key);
+    return [{ shopping_list_id: activeList.id, name: item.name, quantity: item.quantity, unit: item.unit, category: item.category, note: item.note ?? "", is_purchased: false, added_by: userId, purchased_by: null, created_at: now, updated_at: now, purchased_at: null }];
+  });
+  if (rows.length) {
+    const supabase = await createSupabaseServerClient();
+    const { error } = await supabase.from("shopping_items").insert(rows);
+    if (error) throw error;
+  }
   return activeList;
 }
 
-export function updateHouseholdName(householdId: string, name: string) {
-  getDatabase().prepare("UPDATE households SET name = ? WHERE id = ?").run(name, householdId);
-  return getDatabase().prepare("SELECT id, name, access_code, owner_id, created_at FROM households WHERE id = ?").get(householdId) as Household;
+export async function updateHouseholdName(householdId: string, name: string) {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("households").update({ name }).eq("id", householdId).select("id, name, access_code, owner_id, created_at").single();
+  if (error) throw error;
+  return data as Household;
 }
 
-export function updateUserDisplayName(userId: string, displayName: string) {
-  getDatabase().prepare("UPDATE users SET display_name = ? WHERE id = ?").run(displayName, userId);
-  return getDatabase().prepare("SELECT id, email, display_name FROM users WHERE id = ?").get(userId);
+export async function updateUserDisplayName(userId: string, displayName: string) {
+  const supabase = await createSupabaseServerClient();
+  const { error: authError } = await supabase.auth.updateUser({ data: { display_name: displayName } });
+  if (authError) throw authError;
+  const { data, error } = await supabase.from("profiles").update({ display_name: displayName }).eq("id", userId).select("id, email, display_name").single();
+  if (error) throw error;
+  return data;
 }
 
-export function getListHouseholdId(listId: string) {
-  return (getDatabase().prepare("SELECT household_id FROM shopping_lists WHERE id = ?").get(listId) as { household_id: string } | undefined)?.household_id;
+export async function getListHouseholdId(listId: string) {
+  const supabase = await createSupabaseServerClient();
+  const { data } = await supabase.from("shopping_lists").select("household_id").eq("id", listId).maybeSingle();
+  return data?.household_id as string | undefined;
 }
 
-export function getItemHouseholdId(itemId: string) {
-  return (getDatabase().prepare("SELECT shopping_lists.household_id FROM shopping_items JOIN shopping_lists ON shopping_lists.id = shopping_items.shopping_list_id WHERE shopping_items.id = ?").get(itemId) as { household_id: string } | undefined)?.household_id;
+export async function getItemHouseholdId(itemId: string) {
+  const supabase = await createSupabaseServerClient();
+  const { data } = await supabase.from("shopping_items").select("shopping_lists!inner(household_id)").eq("id", itemId).maybeSingle();
+  const list = (data as { shopping_lists?: { household_id: string } | { household_id: string }[] } | null)?.shopping_lists;
+  return (Array.isArray(list) ? list[0]?.household_id : list?.household_id) as string | undefined;
 }

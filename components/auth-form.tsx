@@ -21,7 +21,13 @@ export function AuthForm() {
     setMessage("");
     try {
       if (mode === "login") await signIn(values.email, values.password);
-      else await signUp(values.email, values.password);
+      else {
+        const result = await signUp(values.email, values.password);
+        if (result.needsEmailConfirmation) {
+          setMessage("Cuenta creada. Revisa tu correo para confirmar la cuenta antes de entrar.");
+          return;
+        }
+      }
       router.push("/casa/mandado");
       router.refresh();
     } catch (error) {

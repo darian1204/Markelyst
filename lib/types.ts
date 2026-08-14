@@ -21,6 +21,10 @@ export type Profile = {
   display_name: string | null;
 };
 
+export type AuthUser = Profile & {
+  email: string;
+};
+
 export type Household = {
   id: string;
   name: string;

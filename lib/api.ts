@@ -1,5 +1,4 @@
-import type { AuthUser } from "./server/auth";
-import type { Household, HouseholdMember, ItemDraft, PurchaseHistoryItem, ShoppingItem, ShoppingList } from "./types";
+import type { AuthUser, Household, HouseholdMember, ItemDraft, PurchaseHistoryItem, ShoppingItem, ShoppingList } from "./types";
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...options?.headers }, credentials: "include" });
@@ -17,7 +16,7 @@ export async function signIn(email: string, password: string) {
 }
 
 export async function signUp(email: string, password: string) {
-  return request<{ user: AuthUser }>("/api/auth", { method: "POST", body: JSON.stringify({ mode: "signup", email, password }) });
+  return request<{ user: AuthUser; needsEmailConfirmation: boolean }>("/api/auth", { method: "POST", body: JSON.stringify({ mode: "signup", email, password }) });
 }
 
 export async function signOut() { await request("/api/auth", { method: "DELETE" }); }

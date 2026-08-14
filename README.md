@@ -1,23 +1,24 @@
 # Mandado de la casa
 
-Aplicación mobile-first para llevar el mandado de una sola casa. Está construida con Next.js App Router, TypeScript, Tailwind CSS y SQLite local mediante `better-sqlite3`. La interfaz está en español.
+Aplicación mobile-first para llevar el mandado de una sola casa. Está construida con Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth y PostgreSQL. La interfaz está en español.
 
 ## Funciones
 
-- Registro y login local con email/contraseña.
+- Registro y login con Supabase Auth.
+- Sesión persistente mediante cookies de Supabase y renovación automática.
 - Lista activa con alta, edición, compra y eliminación de productos.
 - Historial de productos comprados agrupado por fecha de compra y reutilización de listas cerradas.
 - Nombre de usuario editable desde Configuración.
 - Casa compartida mediante código de acceso.
 - Auditoría visible de quién agregó/compró/completó y cuándo.
 - Eliminación automática de listas y productos con más de 30 días.
-- Polling ligero cada 5 segundos para reflejar cambios entre dispositivos sin un servicio Realtime remoto.
+- Polling ligero cada 5 segundos para reflejar cambios entre dispositivos.
 - Tema claro, oscuro y minimalista; manifest PWA e instrucciones NFC.
 
 ## Requisitos
 
 - Node.js 20.9 o posterior.
-- Un servidor con disco persistente. SQLite no es adecuado para despliegues serverless efímeros como una función de Vercel sin almacenamiento persistente.
+- Un proyecto de Supabase.
 
 ## Puesta en marcha
 
@@ -27,25 +28,20 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Abre `http://localhost:3000`. La base se crea automáticamente en `.data/listamercado.sqlite` al iniciar la primera operación. Puedes cambiar la ubicación con:
-
-```dotenv
-SQLITE_DB_PATH=/ruta/absoluta/listamercado.sqlite
-```
-
-No subas `.data/` al repositorio: contiene cuentas, sesiones y listas.
+1. Crea un proyecto en Supabase.
+2. Abre **SQL Editor** y ejecuta completo `supabase/schema.sql`.
+3. Copia la URL y la publishable key desde **Project Settings > API** a `.env.local` y a las variables de entorno de Vercel. También se acepta el nombre antiguo `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+4. Decide si exigirás confirmación por correo en **Authentication > Providers > Email**. Si está activa, el usuario debe confirmar su correo antes de entrar.
 
 ## Retención de datos
 
-En cada acceso a SQLite se ejecuta la limpieza de sesiones expiradas y de listas cuya fecha de creación (activas) o finalización (completadas) supera 30 días. Las sesiones normales son persistentes hasta cerrar sesión; el navegador conserva la cookie durante 10 años, salvo que el usuario borre sus cookies. La eliminación usa `ON DELETE CASCADE`, por lo que los productos también desaparecen.
+La función `cleanup_old_shopping_data()` elimina productos comprados con más de 30 días y listas activas o cerradas con más de 30 días. La aplicación la ejecuta durante las consultas; si necesitas borrado aunque nadie abra la app, puedes programarla con Supabase Cron.
 
-Al marcar un producto como **Listo**, deja de aparecer en la lista activa y se registra en el historial con la fecha y hora del dispositivo que realizó la compra. La aplicación envía el instante del celular y lo muestra en el horario local del dispositivo.
-
-La retención se calcula en el servidor. Cambiar el reloj del equipo o restaurar una copia antigua de la base puede alterar cuándo se ejecuta la limpieza; realiza respaldos solo si aceptas esa política de expiración.
+Al marcar un producto como **Listo**, deja de aparecer en la lista activa y se registra en el historial con la fecha y hora del dispositivo que realizó la compra. La aplicación envía el instante del celular y la interfaz lo muestra en el horario local.
 
 ## Casa compartida
 
-La primera cuenta crea la casa principal y comparte el código mostrado en Configuración. Las siguientes cuentas se registran y se unen usando ese código. La base es local al servidor, así que los dispositivos deben acceder al mismo servidor y a su mismo archivo SQLite.
+La primera cuenta crea la casa principal y comparte el código mostrado en Configuración. Las siguientes cuentas se registran y se unen usando ese código. Las políticas RLS limitan los datos a los miembros de la misma casa.
 
 ## NFC
 
@@ -62,15 +58,16 @@ npm run build
 ## Estructura relevante
 
 ```text
-app/api/              API local de autenticación, casa, listas y productos
+app/api/              API de autenticación, casa, listas y productos
 components/           UI cliente y shell de navegación
-lib/server/database.ts SQLite, esquema, índices y limpieza de 30 días
-lib/server/auth.ts    Contraseñas con scrypt y sesiones en cookie httpOnly
-lib/data.ts           Operaciones de dominio sobre SQLite
+lib/supabase/server.ts Cliente Supabase server-side con cookies
+lib/server/auth.ts    Sesión y usuario actual de Supabase Auth
+lib/data.ts           Operaciones de dominio sobre PostgreSQL
+supabase/schema.sql   Tablas, trigger, RPC, RLS e índices
 lib/api.ts            Cliente fetch usado por los componentes
 lib/types.ts          Tipos y etiquetas compartidas
 ```
 
 ## Seguridad y alcance
 
-Las contraseñas no se guardan en claro: se derivan con `scrypt` y las sesiones usan tokens aleatorios en cookies `httpOnly`. El cierre de sesión invalida el token. El MVP asume una sola casa compartida y una membresía máxima por cuenta. No ofrece service worker offline ni sincronización si se ejecutan varias instancias con archivos distintos.
+La base usa Row Level Security (RLS). El frontend solo utiliza la publishable/anon key; nunca expongas una service-role key. El MVP asume una sola casa principal y una membresía por cuenta.

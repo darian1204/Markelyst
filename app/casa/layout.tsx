@@ -9,7 +9,7 @@ export default async function CasaLayout({ children }: Readonly<{ children: Reac
 
   let homeName = "Mi casa";
   try {
-    const household = getHousehold(user.id);
+    const household = await getHousehold(user.id);
     homeName = household?.name ?? "Configura tu casa";
   } catch {
     // La página cliente muestra el estado de configuración de la casa.
