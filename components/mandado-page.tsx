@@ -3,14 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CirclePlus, LoaderCircle, Pencil, Search, ShoppingCart, Trash2, X } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
-import { addItem, completeList, getHousehold, getItems, getOrCreateActiveList, removeItem, setItemPurchased, updateItem, type ItemDraft } from "@/lib/data";
+import { addItem, completeList, getActiveList, getCurrentUser, getHousehold, getItems, removeItem, setItemPurchased, updateItem } from "@/lib/api";
+import type { ItemDraft } from "@/lib/types";
 import { categoryLabels, type Household, type ShoppingItem, type ShoppingList } from "@/lib/types";
 import { useApp } from "@/components/app-providers";
 import { HouseholdSetup } from "@/components/household-setup";
 
 export function MandadoPage() {
-  const supabase = createClient();
   const { toast } = useApp();
   const [userId, setUserId] = useState("");
   const [household, setHousehold] = useState<Household | null>(null);
@@ -23,7 +22,6 @@ export function MandadoPage() {
   const [setupRequired, setSetupRequired] = useState(false);
   const loadInFlight = useRef(false);
   const queuedLoad = useRef(false);
-  const itemReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const householdId = household?.id;
   const listId = list?.id;
 
@@ -33,27 +31,27 @@ export function MandadoPage() {
     setLoading(true);
     setError("");
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const user = await getCurrentUser();
       if (!user) throw new Error("Sesión no disponible");
-      const nextHousehold = await getHousehold(supabase, user.id);
+      const { household: nextHousehold } = await getHousehold();
       if (!nextHousehold) {
         setSetupRequired(true);
         setLoading(false);
         return;
       }
-      const nextList = await getOrCreateActiveList(supabase, nextHousehold.id);
+      const nextList = await getActiveList();
       setUserId(user.id);
       setHousehold(nextHousehold);
       setList(nextList);
-      setItems(await getItems(supabase, nextList.id));
+      setItems(await getItems(nextList.id));
     } catch {
-      setError("No pudimos cargar tu lista. Revisa la configuración de Supabase e inténtalo de nuevo.");
+      setError("No pudimos cargar tu lista. Revisa que el servidor local siga activo e inténtalo de nuevo.");
     } finally {
       loadInFlight.current = false;
       setLoading(false);
       if (queuedLoad.current) { queuedLoad.current = false; void load(); }
     }
-  }, [supabase]);
+  }, []);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -65,53 +63,45 @@ export function MandadoPage() {
 
   useEffect(() => {
     if (!listId || !householdId) return;
-    const scheduleItemsReload = () => {
-      if (itemReloadTimer.current) clearTimeout(itemReloadTimer.current);
-      itemReloadTimer.current = setTimeout(() => { void getItems(supabase, listId).then(setItems).catch(() => toast("No se pudo actualizar la lista", "error")); }, 150);
-    };
-    const channel = supabase.channel(`household-${householdId}-list-${listId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "shopping_items", filter: `shopping_list_id=eq.${listId}` }, scheduleItemsReload)
-      .on("postgres_changes", { event: "*", schema: "public", table: "shopping_lists", filter: `household_id=eq.${householdId}` }, () => { void load(); })
-      .subscribe();
-    return () => { if (itemReloadTimer.current) clearTimeout(itemReloadTimer.current); void supabase.removeChannel(channel); };
-  }, [householdId, listId, load, supabase, toast]);
+    const timer = window.setInterval(() => { void getItems(listId).then(setItems).catch(() => undefined); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [householdId, listId]);
 
   const pending = useMemo(() => items.filter((item) => !item.is_purchased), [items]);
-  const purchased = useMemo(() => items.filter((item) => item.is_purchased), [items]);
 
   async function saveItems(drafts: ItemDraft[]) {
     if (!userId || !list) return;
     setBusy(true);
     try {
       if (sheet?.mode === "edit" && sheet.item) {
-        await updateItem(supabase, sheet.item.id, drafts[0]);
+        await updateItem(sheet.item.id, drafts[0]);
         toast("Producto actualizado", "success");
       } else {
-        await Promise.all(drafts.map((draft) => addItem(supabase, list.id, userId, draft)));
+        await Promise.all(drafts.map((draft) => addItem(list.id, draft)));
         toast(drafts.length === 1 ? "Producto agregado" : `${drafts.length} productos agregados`, "success");
       }
-      setItems(await getItems(supabase, list.id));
+      setItems(await getItems(list.id));
       setSheet(null);
     } catch { toast("No se pudo guardar el producto", "error"); } finally { setBusy(false); }
   }
 
   async function toggle(item: ShoppingItem) {
     try {
-      await setItemPurchased(supabase, item, userId);
-      setItems(await getItems(supabase, item.shopping_list_id));
-      toast(item.is_purchased ? "Producto devuelto a pendientes" : "Marcado como comprado", "success");
+      await setItemPurchased(item.id, new Date().toISOString());
+      setItems((current) => current.filter((entry) => entry.id !== item.id));
+      toast("Producto enviado al historial", "success");
     } catch { toast("No se pudo actualizar el producto", "error"); }
   }
 
   async function deleteItem(item: ShoppingItem) {
-    try { await removeItem(supabase, item.id); setItems((current) => current.filter((entry) => entry.id !== item.id)); toast("Producto eliminado", "success"); }
+    try { await removeItem(item.id); setItems((current) => current.filter((entry) => entry.id !== item.id)); toast("Producto eliminado", "success"); }
     catch { toast("No se pudo eliminar el producto", "error"); }
   }
 
   async function finish() {
     if (!list || !items.length) return;
     setBusy(true);
-    try { await completeList(supabase, list.id, userId); toast("Lista completada", "success"); await load(); }
+    try { await completeList(list.id); toast("Lista completada", "success"); await load(); }
     catch { toast("No se pudo cerrar la lista", "error"); } finally { setBusy(false); }
   }
 
@@ -123,8 +113,7 @@ export function MandadoPage() {
     </div>
     {error && <div className="mb-5 flex items-center justify-between rounded-xl bg-app-accent/10 px-4 py-3 text-sm text-app-accent"><span>{error}</span><button onClick={() => setError("")} aria-label="Cerrar aviso">×</button></div>}
     <div className="mb-5 sm:mb-8"><button type="button" onClick={() => setSheet({ mode: "add" })} className="group -mx-2 flex min-h-16 w-[calc(100%+1rem)] items-center gap-3 rounded-2xl border-2 border-app-border bg-app-surface px-5 py-5 text-left shadow-sm transition hover:border-app-primary hover:shadow-md active:scale-[0.99] sm:mx-0 sm:w-full sm:px-4 sm:py-5"><Search size={20} className="shrink-0 text-app-primary" /><span className="flex-1 text-sm font-semibold text-app-text-muted">¿Qué falta en casa?</span><span className="hidden rounded-md border border-app-border bg-app-surface-muted px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-app-text-muted sm:inline">Agregar</span><CirclePlus size={21} className="text-app-primary transition-transform group-hover:rotate-90" /></button>{list?.note && <p className="mt-2 text-xs text-app-text-muted">{list.note}</p>}</div>
-    <section className="divide-y divide-app-border" aria-live="polite">{pending.length === 0 && purchased.length === 0 ? <Empty /> : <>{pending.length > 0 && <div className="mb-1 flex items-center justify-between border-b border-app-border pb-2 sm:mb-2 sm:pb-3"><h2 className="font-serif text-xl font-bold tracking-tight text-app-text sm:text-2xl">Pendientes</h2><span className="rounded-full bg-app-surface-strong px-3 py-1 text-sm font-bold text-app-primary">{pending.length}</span></div>}{pending.map((item) => <ItemRow key={item.id} item={item} onToggle={toggle} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</>}</section>
-    {purchased.length > 0 && <section className="mt-10 border-t border-app-border pt-7"><h2 className="mb-4 text-xs font-bold uppercase tracking-[0.18em] text-app-text-muted">En el carrito · {purchased.length}</h2><div className="divide-y divide-app-border">{purchased.map((item) => <ItemRow key={item.id} item={item} onToggle={toggle} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div></section>}
+    <section className="divide-y divide-app-border" aria-live="polite">{pending.length === 0 ? <Empty /> : <>{pending.length > 0 && <div className="mb-1 flex items-center justify-between border-b border-app-border pb-2 sm:mb-2 sm:pb-3"><h2 className="font-serif text-xl font-bold tracking-tight text-app-text sm:text-2xl">Pendientes</h2><span className="rounded-full bg-app-surface-strong px-3 py-1 text-sm font-bold text-app-primary">{pending.length}</span></div>}{pending.map((item) => <ItemRow key={item.id} item={item} onToggle={toggle} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</>}</section>
     {items.length > 0 && <button onClick={() => void finish()} disabled={busy} className="mt-8 flex w-full items-center justify-center gap-2 rounded-lg border-2 border-app-primary px-4 py-3 text-sm font-bold uppercase tracking-[0.12em] text-app-primary hover:bg-app-primary-strong hover:text-app-on-strong disabled:opacity-50"><Check size={18} /> Terminé el mandado</button>}
     {sheet && <ItemSheet mode={sheet.mode} item={sheet.item} busy={busy} onClose={() => setSheet(null)} onSave={saveItems} />}
   </div>;

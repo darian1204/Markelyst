@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ClipboardList, History, LogOut, Moon, MoreVertical, RefreshCw, Settings, Sparkles, Sun, X } from "lucide-react";
 import { useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { signOut as signOutApi } from "@/lib/api";
 import { useApp } from "@/components/app-providers";
 
 const links = [
@@ -20,7 +20,7 @@ export function AppShell({ children, homeName }: { children: React.ReactNode; ho
   const { theme, toggleTheme } = useApp();
 
   async function signOut() {
-    await createClient().auth.signOut();
+    await signOutApi();
     router.push("/login");
     router.refresh();
   }

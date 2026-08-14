@@ -1,19 +1,18 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/server/auth";
 import { getHousehold } from "@/lib/data";
 
 export default async function CasaLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const supabase = await createServerSupabaseClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) redirect("/login");
 
   let homeName = "Mi casa";
   try {
-    const household = await getHousehold(supabase, user.id);
+    const household = getHousehold(user.id);
     homeName = household?.name ?? "Configura tu casa";
   } catch {
-    // The client page shows a useful setup error if Supabase is not configured yet.
+    // La página cliente muestra el estado de configuración de la casa.
   }
 
   return <AppShell homeName={homeName}>{children}</AppShell>;

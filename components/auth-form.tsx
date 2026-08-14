@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { ArrowRight, Eye, EyeOff, LoaderCircle, ShoppingBasket } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { signIn, signUp } from "@/lib/api";
 
 type FormValues = { email: string; password: string };
 
@@ -19,21 +19,14 @@ export function AuthForm() {
   async function onSubmit(values: FormValues) {
     setLoading(true);
     setMessage("");
-    const supabase = createClient();
-    const result = mode === "login"
-      ? await supabase.auth.signInWithPassword(values)
-      : await supabase.auth.signUp({ email: values.email, password: values.password });
-    setLoading(false);
-    if (result.error) {
-      setMessage(mode === "login" ? "El correo o la contraseña no son correctos." : result.error.message);
-      return;
-    }
-    if (mode === "signup" && !result.data.session) {
-      setMessage("Revisa tu correo para confirmar tu cuenta.");
-      return;
-    }
-    router.push("/casa/mandado");
-    router.refresh();
+    try {
+      if (mode === "login") await signIn(values.email, values.password);
+      else await signUp(values.email, values.password);
+      router.push("/casa/mandado");
+      router.refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "No se pudo iniciar sesión.");
+    } finally { setLoading(false); }
   }
 
   return (

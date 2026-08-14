@@ -8,6 +8,14 @@ export type ItemCategory =
   | "higiene"
   | "otros";
 
+export type ItemDraft = {
+  name: string;
+  quantity: string | null;
+  unit: string;
+  category: ItemCategory;
+  note: string;
+};
+
 export type Profile = {
   id: string;
   display_name: string | null;
@@ -43,6 +51,10 @@ export type ShoppingItem = {
   purchased_at: string | null;
   added_by_profile?: Profile;
   purchased_by_profile?: Profile | null;
+};
+
+export type PurchaseHistoryItem = ShoppingItem & {
+  list_title: string;
 };
 
 export type ShoppingList = {
