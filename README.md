@@ -33,6 +33,8 @@ npm run dev
 3. Copia la URL y la publishable key desde **Project Settings > API** a `.env.local` y a las variables de entorno de Vercel. También se acepta el nombre antiguo `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
 4. Decide si exigirás confirmación por correo en **Authentication > Providers > Email**. Si está activa, el usuario debe confirmar su correo antes de entrar.
 
+Si ya ejecutaste una versión anterior y aparece `function gen_random_bytes(integer) does not exist`, ejecuta `supabase/fix-household-code.sql` una sola vez.
+
 ## Retención de datos
 
 La función `cleanup_old_shopping_data()` elimina productos comprados con más de 30 días y listas activas o cerradas con más de 30 días. La aplicación la ejecuta durante las consultas; si necesitas borrado aunque nadie abra la app, puedes programarla con Supabase Cron.

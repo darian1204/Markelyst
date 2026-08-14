@@ -164,7 +164,9 @@ begin
   if exists (select 1 from public.households) then raise exception 'La casa ya existe.'; end if;
 
   loop
-    generated_code := upper(substr(encode(gen_random_bytes(8), 'hex'), 1, 8));
+    -- gen_random_bytes(integer) no está disponible en todos los proyectos de Supabase.
+    -- gen_random_uuid() sí es compatible y produce un código suficientemente único aquí.
+    generated_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8));
     exit when not exists (select 1 from public.households where access_code = generated_code);
   end loop;
 
