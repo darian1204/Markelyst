@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Check, LoaderCircle, Moon, Nfc, Palette, Save, Sparkles, Sun, UserRound } from "lucide-react";
-import { getCurrentUser, getHousehold, updateDisplayName, updateHouseholdName } from "@/lib/api";
+import { getHousehold, updateDisplayName, updateHouseholdName } from "@/lib/api";
 import type { Household, HouseholdMember } from "@/lib/types";
 import { useApp, type Theme } from "@/components/app-providers";
 import { HouseholdSetup } from "@/components/household-setup";
@@ -32,12 +32,10 @@ export function SettingsPage() {
     let cancelled = false;
     void (async () => {
       try {
-        const user = await getCurrentUser();
-        if (!user) return;
+        const { user, household: nextHousehold, members: nextMembers } = await getHousehold();
         setUserId(user.id);
         setEmail(user.email ?? "");
         setDisplayName(user.display_name ?? "");
-        const { household: nextHousehold, members: nextMembers } = await getHousehold();
         if (!nextHousehold) { setSetupRequired(true); return; }
         if (!cancelled) {
           setHousehold(nextHousehold);

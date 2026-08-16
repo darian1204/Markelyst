@@ -8,6 +8,8 @@ export type ItemCategory =
   | "higiene"
   | "otros";
 
+export type PurchaseStatus = "pending" | "purchased" | "omitted";
+
 export type ItemDraft = {
   name: string;
   quantity: string | null;
@@ -47,6 +49,7 @@ export type ShoppingItem = {
   unit: string;
   category: ItemCategory;
   note: string | null;
+  status: PurchaseStatus;
   is_purchased: boolean;
   added_by: string;
   purchased_by: string | null;

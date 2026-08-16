@@ -50,6 +50,7 @@ create table if not exists public.shopping_items (
   unit text not null default 'pieza',
   category text not null check (category in ('frutas_y_verduras', 'lacteos', 'carnes', 'despensa', 'bebidas', 'limpieza', 'higiene', 'otros')),
   note text not null default '',
+  status text not null default 'pending' check (status in ('pending', 'purchased', 'omitted')),
   is_purchased boolean not null default false,
   added_by uuid not null references public.profiles(id) on delete restrict,
   purchased_by uuid references public.profiles(id) on delete set null,
@@ -66,6 +67,16 @@ create index if not exists shopping_items_list_created
   on public.shopping_items(shopping_list_id, is_purchased, created_at);
 create index if not exists shopping_items_purchased_at
   on public.shopping_items(purchased_at desc) where is_purchased = true;
+
+-- Compatibilidad con proyectos que ya tenían la tabla antes de agregar estados.
+alter table public.shopping_items add column if not exists status text;
+update public.shopping_items set status = case when is_purchased then 'purchased' else 'pending' end where status is null;
+alter table public.shopping_items alter column status set default 'pending';
+alter table public.shopping_items alter column status set not null;
+alter table public.shopping_items drop constraint if exists shopping_items_status_check;
+alter table public.shopping_items add constraint shopping_items_status_check check (status in ('pending', 'purchased', 'omitted'));
+create index if not exists shopping_items_list_status_created
+  on public.shopping_items(shopping_list_id, status, created_at);
 
 create unique index if not exists one_household_per_user
   on public.household_members(user_id);
@@ -205,7 +216,7 @@ language plpgsql security definer set search_path = public
 as $$
 begin
   delete from public.shopping_items
-  where is_purchased = true and purchased_at < now() - interval '30 days';
+  where status = 'purchased' and purchased_at < now() - interval '30 days';
 
   delete from public.shopping_lists
   where (status = 'completed' and completed_at < now() - interval '30 days')

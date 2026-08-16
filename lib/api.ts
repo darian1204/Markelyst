@@ -1,4 +1,4 @@
-import type { AuthUser, Household, HouseholdMember, ItemDraft, PurchaseHistoryItem, ShoppingItem, ShoppingList } from "./types";
+import type { AuthUser, Household, HouseholdMember, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ShoppingItem, ShoppingList } from "./types";
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...options?.headers }, credentials: "include" });
@@ -22,7 +22,7 @@ export async function signUp(email: string, password: string) {
 export async function signOut() { await request("/api/auth", { method: "DELETE" }); }
 
 export async function getHousehold() {
-  return request<{ household: Household | null; members: HouseholdMember[] }>("/api/household");
+  return request<{ user: AuthUser; household: Household | null; members: HouseholdMember[] }>("/api/household");
 }
 
 export async function createHousehold() {
@@ -41,13 +41,15 @@ export async function updateDisplayName(displayName: string) {
   return (await request<{ user: AuthUser }>("/api/auth", { method: "PATCH", body: JSON.stringify({ displayName }) })).user;
 }
 
-export async function getActiveList() { return (await request<{ list: ShoppingList }>("/api/list")).list; }
-export async function listCompleted() { return (await request<{ lists: ShoppingList[] }>("/api/list?kind=history")).lists; }
-export async function getPurchaseHistory() { return (await request<{ purchases: PurchaseHistoryItem[] }>("/api/list?kind=history")).purchases; }
+export async function getActiveList() { return request<{ user: AuthUser; household: Household | null; list: ShoppingList | null }>("/api/list"); }
+export async function getHistory() { return request<{ user: AuthUser; household: Household | null; lists: ShoppingList[]; purchases: PurchaseHistoryItem[] }>("/api/list?kind=history"); }
+export async function listCompleted() { return (await getHistory()).lists; }
+export async function getPurchaseHistory() { return (await getHistory()).purchases; }
 export async function getItems(listId: string, includePurchased = false) { return (await request<{ items: ShoppingItem[] }>(`/api/items?listId=${encodeURIComponent(listId)}&includePurchased=${includePurchased}`)).items; }
 export async function addItem(listId: string, draft: ItemDraft) { return (await request<{ item: ShoppingItem }>("/api/items", { method: "POST", body: JSON.stringify({ listId, draft }) })).item; }
 export async function updateItem(itemId: string, changes: Partial<ItemDraft>) { return (await request<{ item: ShoppingItem }>("/api/items", { method: "PATCH", body: JSON.stringify({ itemId, changes }) })).item; }
 export async function setItemPurchased(itemId: string, purchasedAt = new Date().toISOString()) { return (await request<{ item: ShoppingItem }>("/api/items", { method: "PATCH", body: JSON.stringify({ itemId, action: "toggle", purchasedAt }) })).item; }
+export async function setItemStatus(itemId: string, status: PurchaseStatus, changedAt = new Date().toISOString()) { return (await request<{ item: ShoppingItem }>("/api/items", { method: "PATCH", body: JSON.stringify({ itemId, action: "status", status, changedAt }) })).item; }
 export async function removeItem(itemId: string) { await request("/api/items?itemId=" + encodeURIComponent(itemId), { method: "DELETE" }); }
 export async function completeList(listId: string) { await request("/api/list", { method: "POST", body: JSON.stringify({ action: "complete", listId }) }); }
 export async function reuseList(sourceListId: string) { return (await request<{ list: ShoppingList }>("/api/list", { method: "POST", body: JSON.stringify({ action: "reuse", sourceListId }) })).list; }

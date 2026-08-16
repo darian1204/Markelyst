@@ -8,9 +8,12 @@ export async function GET(request: NextRequest) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Sesión no disponible." }, { status: 401 });
   const household = await getHousehold(user.id);
-  if (!household) return NextResponse.json({ household: null, list: null, lists: [] });
-  if (request.nextUrl.searchParams.get("kind") === "history") return NextResponse.json({ lists: await listCompleted(household.id), purchases: await listPurchaseHistory(household.id) });
-  return NextResponse.json({ list: await getOrCreateActiveList(household.id, user.id) });
+  if (!household) return NextResponse.json({ user, household: null, list: null, lists: [], purchases: [] });
+  if (request.nextUrl.searchParams.get("kind") === "history") {
+    const [lists, purchases] = await Promise.all([listCompleted(household.id), listPurchaseHistory(household.id)]);
+    return NextResponse.json({ user, household, lists, purchases });
+  }
+  return NextResponse.json({ user, household, list: await getOrCreateActiveList(household.id, user.id) });
 }
 
 export async function POST(request: Request) {

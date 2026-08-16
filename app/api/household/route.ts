@@ -8,7 +8,7 @@ export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Sesión no disponible." }, { status: 401 });
   const household = await getHousehold(user.id);
-  return NextResponse.json({ household, members: household ? await getMembers(household.id) : [] });
+  return NextResponse.json({ user, household, members: household ? await getMembers(household.id) : [] });
 }
 
 export async function POST(request: Request) {

@@ -6,12 +6,19 @@ import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, Shopping
 export type { ItemDraft } from "@/lib/types";
 
 const listColumns = "id, household_id, title, status, note, created_by, completed_by, created_at, updated_at, completed_at";
-const itemColumns = "id, shopping_list_id, name, quantity, unit, category, note, is_purchased, added_by, purchased_by, created_at, updated_at, purchased_at";
+const itemColumns = "id, shopping_list_id, name, quantity, unit, category, note, status, is_purchased, added_by, purchased_by, created_at, updated_at, purchased_at";
 
 type SupabaseClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
+const CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
+let cleanupStartedAt = 0;
+let cleanupPromise: Promise<void> | null = null;
+
 async function cleanupOldData(supabase: SupabaseClient) {
-  await supabase.rpc("cleanup_old_shopping_data");
+  const now = Date.now();
+  if (cleanupPromise || now - cleanupStartedAt < CLEANUP_INTERVAL_MS) return;
+  cleanupStartedAt = now;
+  cleanupPromise = Promise.resolve(supabase.rpc("cleanup_old_shopping_data")).then(() => undefined).catch(() => undefined).finally(() => { cleanupPromise = null; });
 }
 
 async function profilesById(supabase: SupabaseClient, ids: (string | null | undefined)[]) {
@@ -22,7 +29,10 @@ async function profilesById(supabase: SupabaseClient, ids: (string | null | unde
 }
 
 async function listWithProfiles(supabase: SupabaseClient, row: ShoppingList) {
-  const profiles = await profilesById(supabase, [row.created_by, row.completed_by]);
+  return listWithProfileMap(row, await profilesById(supabase, [row.created_by, row.completed_by]));
+}
+
+function listWithProfileMap(row: ShoppingList, profiles: Map<string, Profile>) {
   return {
     ...row,
     created_by_profile: profiles.get(row.created_by),
@@ -31,7 +41,10 @@ async function listWithProfiles(supabase: SupabaseClient, row: ShoppingList) {
 }
 
 async function itemWithProfiles(supabase: SupabaseClient, row: ShoppingItem) {
-  const profiles = await profilesById(supabase, [row.added_by, row.purchased_by]);
+  return itemWithProfileMap(row, await profilesById(supabase, [row.added_by, row.purchased_by]));
+}
+
+function itemWithProfileMap(row: ShoppingItem, profiles: Map<string, Profile>) {
   return {
     ...row,
     is_purchased: Boolean(row.is_purchased),
@@ -42,7 +55,7 @@ async function itemWithProfiles(supabase: SupabaseClient, row: ShoppingItem) {
 
 export async function getHousehold(userId: string): Promise<Household | null> {
   const supabase = await createSupabaseServerClient();
-  await cleanupOldData(supabase);
+  void cleanupOldData(supabase);
   const { data } = await supabase.from("household_members").select("households(id, name, access_code, owner_id, created_at)").eq("user_id", userId).limit(1).maybeSingle();
   return (data?.households as Household | null | undefined) ?? null;
 }
@@ -103,16 +116,18 @@ export async function getOrCreateActiveList(householdId: string, userId: string)
 export async function getItems(listId: string, includePurchased = true): Promise<ShoppingItem[]> {
   const supabase = await createSupabaseServerClient();
   let query = supabase.from("shopping_items").select(itemColumns).eq("shopping_list_id", listId).order("is_purchased", { ascending: true }).order("created_at", { ascending: true });
-  if (!includePurchased) query = query.eq("is_purchased", false);
+  if (!includePurchased) query = query.eq("status", "pending");
   const { data, error } = await query;
   if (error) throw error;
-  return Promise.all((data ?? []).map((row) => itemWithProfiles(supabase, row as ShoppingItem)));
+  const rows = (data ?? []) as ShoppingItem[];
+  const profiles = await profilesById(supabase, rows.flatMap((row) => [row.added_by, row.purchased_by]));
+  return rows.map((row) => itemWithProfileMap(row, profiles));
 }
 
 export async function addItem(listId: string, userId: string, draft: ItemDraft) {
   const supabase = await createSupabaseServerClient();
   const now = new Date().toISOString();
-  const { data, error } = await supabase.from("shopping_items").insert({ shopping_list_id: listId, ...draft, is_purchased: false, added_by: userId, purchased_by: null, created_at: now, updated_at: now, purchased_at: null }).select(itemColumns).single();
+  const { data, error } = await supabase.from("shopping_items").insert({ shopping_list_id: listId, ...draft, status: "pending", is_purchased: false, added_by: userId, purchased_by: null, created_at: now, updated_at: now, purchased_at: null }).select(itemColumns).single();
   if (error) throw error;
   await supabase.from("shopping_lists").update({ updated_at: now }).eq("id", listId);
   return itemWithProfiles(supabase, data as ShoppingItem);
@@ -133,10 +148,17 @@ export async function updateItem(itemId: string, changes: Partial<ItemDraft>) {
 
 export async function setItemPurchased(itemId: string, userId: string, purchasedAt: string) {
   const supabase = await createSupabaseServerClient();
-  const current = await supabase.from("shopping_items").select("is_purchased").eq("id", itemId).single();
+  const current = await supabase.from("shopping_items").select("status, is_purchased").eq("id", itemId).single();
   if (current.error) throw new Error("Producto no encontrado.");
-  const purchased = !Boolean(current.data.is_purchased);
-  const { data, error } = await supabase.from("shopping_items").update({ is_purchased: purchased, purchased_at: purchased ? purchasedAt : null, purchased_by: purchased ? userId : null, updated_at: new Date().toISOString() }).eq("id", itemId).select(itemColumns).single();
+  const purchased = current.data.status ? current.data.status !== "purchased" : !Boolean(current.data.is_purchased);
+  const { data, error } = await supabase.from("shopping_items").update({ status: purchased ? "purchased" : "pending", is_purchased: purchased, purchased_at: purchased ? purchasedAt : null, purchased_by: purchased ? userId : null, updated_at: new Date().toISOString() }).eq("id", itemId).select(itemColumns).single();
+  if (error) throw error;
+  return itemWithProfiles(supabase, data as ShoppingItem);
+}
+
+export async function setItemStatus(itemId: string, userId: string, status: "pending" | "purchased" | "omitted", changedAt: string) {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("shopping_items").update({ status, is_purchased: status === "purchased", purchased_at: status === "purchased" ? changedAt : null, purchased_by: status === "purchased" ? userId : null, updated_at: changedAt }).eq("id", itemId).select(itemColumns).single();
   if (error) throw error;
   return itemWithProfiles(supabase, data as ShoppingItem);
 }
@@ -158,18 +180,22 @@ export async function listCompleted(householdId: string) {
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.from("shopping_lists").select(listColumns).eq("household_id", householdId).eq("status", "completed").order("completed_at", { ascending: false });
   if (error) throw error;
-  return Promise.all((data ?? []).map((row) => listWithProfiles(supabase, row as ShoppingList)));
+  const rows = (data ?? []) as ShoppingList[];
+  const profiles = await profilesById(supabase, rows.flatMap((row) => [row.created_by, row.completed_by]));
+  return rows.map((row) => listWithProfileMap(row, profiles));
 }
 
 export async function listPurchaseHistory(householdId: string): Promise<PurchaseHistoryItem[]> {
   const supabase = await createSupabaseServerClient();
-  const { data, error } = await supabase.from("shopping_items").select(`${itemColumns}, shopping_lists!inner(title, household_id)`).eq("shopping_lists.household_id", householdId).eq("is_purchased", true).not("purchased_at", "is", null).order("purchased_at", { ascending: false });
+  const { data, error } = await supabase.from("shopping_items").select(`${itemColumns}, shopping_lists!inner(title, household_id)`).eq("shopping_lists.household_id", householdId).eq("status", "purchased").not("purchased_at", "is", null).order("purchased_at", { ascending: false });
   if (error) throw error;
-  return Promise.all((data ?? []).map(async (row) => {
+  const rows = (data ?? []) as (ShoppingItem & { shopping_lists?: { title?: string } | { title?: string }[] })[];
+  const profiles = await profilesById(supabase, rows.flatMap((row) => [row.added_by, row.purchased_by]));
+  return rows.map((row) => {
     const list = Array.isArray(row.shopping_lists) ? row.shopping_lists[0] : row.shopping_lists;
-    const item = await itemWithProfiles(supabase, row as ShoppingItem);
+    const item = itemWithProfileMap(row, profiles);
     return { ...item, list_title: list?.title ?? "Lista" } as PurchaseHistoryItem;
-  }));
+  });
 }
 
 export async function reuseList(sourceListId: string, householdId: string, userId: string) {
@@ -182,7 +208,7 @@ export async function reuseList(sourceListId: string, householdId: string, userI
     const key = item.name.trim().toLocaleLowerCase();
     if (currentNames.has(key)) return [];
     currentNames.add(key);
-    return [{ shopping_list_id: activeList.id, name: item.name, quantity: item.quantity, unit: item.unit, category: item.category, note: item.note ?? "", is_purchased: false, added_by: userId, purchased_by: null, created_at: now, updated_at: now, purchased_at: null }];
+    return [{ shopping_list_id: activeList.id, name: item.name, quantity: item.quantity, unit: item.unit, category: item.category, note: item.note ?? "", status: "pending", is_purchased: false, added_by: userId, purchased_by: null, created_at: now, updated_at: now, purchased_at: null }];
   });
   if (rows.length) {
     const supabase = await createSupabaseServerClient();
