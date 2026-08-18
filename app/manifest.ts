@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Lista Mercado",
-    short_name: "Mercado",
-    description: "Lista de mandado compartida para la casa",
+    name: "Markelyst",
+    short_name: "Markelyst",
+    description: "Tu lista de mandado compartida para la casa",
     start_url: "/",
     display: "standalone",
     background_color: "#f8f7f0",

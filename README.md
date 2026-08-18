@@ -1,6 +1,6 @@
-# Mandado de la casa
+# Markelyst
 
-Aplicación mobile-first para llevar el mandado de una sola casa. Está construida con Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth y PostgreSQL. La interfaz está en español.
+Markelyst es una aplicación mobile-first para llevar el mandado de una sola casa. Está construida con Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth y PostgreSQL. La interfaz está en español.
 
 ## Funciones
 

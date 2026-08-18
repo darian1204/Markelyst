@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { ArrowRight, Eye, EyeOff, LoaderCircle, ShoppingBasket } from "lucide-react";
+import Image from "next/image";
+import { ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { signIn, signUp } from "@/lib/api";
 
@@ -41,13 +42,14 @@ export function AuthForm() {
         <div className="relative hidden overflow-hidden bg-app-primary-strong p-10 text-app-on-strong md:block">
           <div className="absolute -right-16 -top-16 h-48 w-48 rounded-full bg-app-highlight/30" />
           <div className="absolute -bottom-20 -left-16 h-56 w-56 rounded-full border-[28px] border-app-success/40" />
-          <ShoppingBasket size={38} className="mb-20 text-app-highlight" />
+          <Image src="/markelyst-mark.png" alt="Markelyst" width={64} height={64} className="mb-16 rounded-2xl" priority />
+          <p className="mb-3 text-sm font-bold uppercase tracking-[0.2em] text-app-highlight">Markelyst</p>
           <h1 className="max-w-xs font-serif text-5xl font-bold leading-tight">El mandado, sin vueltas.</h1>
           <p className="mt-5 max-w-xs text-sm leading-6 text-app-on-strong/75">Una lista compartida y tranquila para que en casa nunca falte lo importante.</p>
         </div>
         <div className="p-7 sm:p-12">
-          <div className="mb-9 md:hidden"><span className="flex h-12 w-12 items-center justify-center rounded-lg bg-app-primary-strong text-2xl text-app-on-strong">✦</span></div>
-          <p className="mb-2 text-sm font-bold uppercase tracking-[0.18em] text-app-accent">Bienvenido a casa</p>
+          <div className="mb-9 md:hidden"><Image src="/markelyst-mark.png" alt="Markelyst" width={52} height={52} className="rounded-xl" priority /></div>
+          <p className="mb-2 text-sm font-bold uppercase tracking-[0.18em] text-app-accent">Markelyst · Bienvenido a casa</p>
           <h2 className="font-serif text-4xl font-bold text-app-text">{mode === "login" ? "Entrar a tu lista" : "Crea tu cuenta"}</h2>
           <p className="mt-3 text-sm leading-6 text-app-text-muted">{mode === "login" ? "Continúa donde lo dejaste." : "Empieza una lista para compartir en casa."}</p>
           <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-5">

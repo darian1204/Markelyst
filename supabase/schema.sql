@@ -1,4 +1,4 @@
--- ListaMercado · Supabase/PostgreSQL
+-- Markelyst · Supabase/PostgreSQL
 -- Ejecuta este archivo completo en Supabase > SQL Editor.
 
 create extension if not exists pgcrypto;
@@ -10,7 +10,7 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
--- Compatibilidad con el esquema anterior de ListaMercado, que no tenía email en profiles.
+-- Compatibilidad con el esquema anterior, que no tenía email en profiles.
 alter table public.profiles add column if not exists email text;
 
 create table if not exists public.households (

@@ -3,8 +3,8 @@ import "./globals.css";
 import { AppProviders } from "@/components/app-providers";
 
 export const metadata: Metadata = {
-  title: "Lista Mercado",
-  description: "Lista de mandado compartida para la casa.",
+  title: "Markelyst",
+  description: "Tu lista de mandado compartida para la casa.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [
@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: "Lista Mercado",
+    title: "Markelyst",
     statusBarStyle: "default",
   },
 };
