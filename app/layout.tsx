@@ -3,19 +3,19 @@ import "./globals.css";
 import { AppProviders } from "@/components/app-providers";
 
 export const metadata: Metadata = {
-  title: "Lista Mercado",
-  description: "Lista de mandado compartida para la casa.",
+  title: {
+    default: "Markelyst",
+    template: "%s · Markelyst",
+  },
+  description: "La lista compartida que entiende cómo hablas y mantiene tu casa en orden.",
   manifest: "/manifest.webmanifest",
   icons: {
-    icon: [
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    icon: [{ url: "/markelyst-logo.png", sizes: "1254x1254", type: "image/png" }],
+    apple: [{ url: "/markelyst-logo.png", sizes: "1254x1254", type: "image/png" }],
   },
   appleWebApp: {
     capable: true,
-    title: "Lista Mercado",
+    title: "Markelyst",
     statusBarStyle: "default",
   },
 };

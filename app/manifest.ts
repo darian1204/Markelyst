@@ -2,16 +2,15 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Lista Mercado",
-    short_name: "Mercado",
-    description: "Lista de mandado compartida para la casa",
+    name: "Markelyst",
+    short_name: "Markelyst",
+    description: "La lista compartida que entiende cómo hablas y mantiene tu casa en orden",
     start_url: "/",
     display: "standalone",
     background_color: "#f8f7f0",
     theme_color: "#466653",
     icons: [
-      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+      { src: "/markelyst-logo.png", sizes: "1254x1254", type: "image/png", purpose: "any" },
     ],
   };
 }
