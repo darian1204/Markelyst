@@ -2,16 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, CircleOff, CirclePlus, LoaderCircle, Pencil, RotateCcw, Search, ShoppingCart, Trash2, X } from "lucide-react";
-import { addItem, completeList, getActiveList, getItems, removeItem, setItemStatus, updateItem } from "@/lib/api";
-import { inferProductDetails, normalizeProductName, supermarketCategoryOrder } from "@/lib/product-utils";
-import type { ItemCategory, ItemDraft, PurchaseStatus } from "@/lib/types";
+import { Check, ChevronDown, CircleOff, CirclePlus, LoaderCircle, Pencil, RotateCcw, Search, ShoppingCart, Trash2, X } from "lucide-react";
+import { addItem, completeList, getActiveList, getItems, learnHouseholdProduct, parseAiItems, removeItem, reuseList, searchHouseholdProducts, setItemStatus, updateItem } from "@/lib/api";
+import { cleanCapturedProductName, combineProductNotes, extractExplicitProductDetails, extractVariantNote, inferProductDetails, normalizeProductName, parseLocalProducts, splitProductText } from "@/lib/product-utils";
+import type { AiItem, HouseholdProduct, HouseholdProductInput, ItemCategory, ItemDraft, PurchaseStatus } from "@/lib/types";
 import { categories, categoryLabels, type Household, type ShoppingItem, type ShoppingList } from "@/lib/types";
 import { useApp } from "@/components/app-providers";
+import { AiItemsPreview } from "@/components/ai-items-preview";
 import { HouseholdSetup } from "@/components/household-setup";
 
+const defaultFrequentProducts = ["Leche", "Tortillas", "Huevo", "Agua", "Papel de baño"];
+const frequentProductsKey = "la-lista-frequent-products";
+
 export function MandadoPage() {
-  const { toast } = useApp();
+  const { toast, categoryOrder, shoppingMode, setShoppingMode } = useApp();
   const [userId, setUserId] = useState("");
   const [household, setHousehold] = useState<Household | null>(null);
   const [list, setList] = useState<ShoppingList | null>(null);
@@ -22,6 +26,7 @@ export function MandadoPage() {
   const [sheet, setSheet] = useState<{ mode: "add" | "edit"; item?: ShoppingItem } | null>(null);
   const [detailItem, setDetailItem] = useState<ShoppingItem | null>(null);
   const [purchasingId, setPurchasingId] = useState<string | null>(null);
+  const [frequentProducts, setFrequentProducts] = useState<string[]>(defaultFrequentProducts);
   const [setupRequired, setSetupRequired] = useState(false);
   const loadInFlight = useRef(false);
   const queuedLoad = useRef(false);
@@ -58,6 +63,29 @@ export function MandadoPage() {
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(frequentProductsKey) ?? "[]") as unknown;
+      if (Array.isArray(saved)) setFrequentProducts([...new Set([...saved.filter((entry): entry is string => typeof entry === "string"), ...defaultFrequentProducts])].slice(0, 10));
+    } catch { /* usa los accesos predeterminados */ }
+  }, []);
+
+  useEffect(() => {
+    if (!shoppingMode) return;
+    type WakeLockHandle = { release: () => Promise<void> };
+    let wakeLock: WakeLockHandle | null = null;
+    let informed = false;
+    const requestWakeLock = async () => {
+      const wakeLockApi = (navigator as Navigator & { wakeLock?: { request: (type: "screen") => Promise<WakeLockHandle> } }).wakeLock;
+      if (!wakeLockApi) { if (!informed) { toast("Este navegador no permite mantener la pantalla activa", "info"); informed = true; } return; }
+      try { wakeLock = await wakeLockApi.request("screen"); } catch { /* el sistema puede bloquearlo por batería */ }
+    };
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void requestWakeLock(); };
+    void requestWakeLock();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => { document.removeEventListener("visibilitychange", onVisibilityChange); if (wakeLock) void wakeLock.release(); };
+  }, [shoppingMode, toast]);
+
+  useEffect(() => {
     const refreshList = () => void load();
     window.addEventListener("refresh-list", refreshList);
     return () => window.removeEventListener("refresh-list", refreshList);
@@ -71,9 +99,33 @@ export function MandadoPage() {
 
   const pending = useMemo(() => items.filter((item) => getStatus(item) === "pending"), [items]);
   const omitted = useMemo(() => items.filter((item) => getStatus(item) === "omitted"), [items]);
-  const groupedPending = useMemo(() => supermarketCategoryOrder.map((category) => ({ category, items: pending.filter((item) => item.category === category) })).filter((group) => group.items.length), [pending]);
+  const groupedPending = useMemo(() => categoryOrder.map((category) => ({ category, items: pending.filter((item) => item.category === category) })).filter((group) => group.items.length), [categoryOrder, pending]);
 
-  async function saveItems(drafts: ItemDraft[]) {
+  function rememberProduct(name: string) {
+    const next = [name, ...frequentProducts.filter((entry) => normalizeProductName(entry) !== normalizeProductName(name))].slice(0, 10);
+    setFrequentProducts(next);
+    window.localStorage.setItem(frequentProductsKey, JSON.stringify(next));
+  }
+
+  async function quickAdd(name: string) {
+    if (!list || busy) return;
+    if (items.some((item) => getStatus(item) !== "purchased" && normalizeProductName(item.name) === normalizeProductName(name))) {
+      toast("Ese producto ya está en la lista", "info");
+      return;
+    }
+    setBusy(true);
+    try {
+      const item = await addItem(list.id, { name, ...inferProductDetails(name) });
+      void learnHouseholdProduct({ alias: name, canonical_name: name, quantity: item.quantity ?? "1", unit: item.unit, category: item.category, note: item.note ?? "" }).catch(() => undefined);
+      setItems(await getItems(list.id, true));
+      rememberProduct(name);
+      toast(`${name} agregado`, "success", { label: "Deshacer", onClick: () => void undoAddedItems([item.id]) });
+    }
+    catch { toast("No se pudo agregar el producto", "error"); }
+    finally { setBusy(false); }
+  }
+
+  async function saveItems(drafts: ItemDraft[], learned: HouseholdProductInput[] = []) {
     if (!userId || !list) return;
     setBusy(true);
     try {
@@ -91,54 +143,94 @@ export function MandadoPage() {
           return true;
         });
         if (!uniqueDrafts.length) { toast("Esos productos ya están en la lista", "error"); return; }
-        await Promise.all(uniqueDrafts.map((draft) => addItem(list.id, draft)));
+        const insertedItems = await Promise.all(uniqueDrafts.map((draft) => addItem(list.id, draft)));
+        await Promise.all(insertedItems.map((item) => {
+          const learnedEntry = learned.find((entry) => normalizeProductName(entry.canonical_name) === normalizeProductName(item.name));
+          return learnHouseholdProduct(learnedEntry ?? { alias: item.name, canonical_name: item.name, quantity: item.quantity ?? "1", unit: item.unit, category: item.category, note: item.note ?? "" }).catch(() => undefined);
+        }));
+        uniqueDrafts.forEach((draft) => rememberProduct(draft.name));
         if (uniqueDrafts.length !== drafts.length) toast("Omití productos repetidos", "success");
-        else toast(uniqueDrafts.length === 1 ? "Producto agregado" : `${uniqueDrafts.length} productos agregados`, "success");
+        else toast(uniqueDrafts.length === 1 ? "Producto agregado" : `${uniqueDrafts.length} productos agregados`, "success", { label: "Deshacer", onClick: () => void undoAddedItems(insertedItems.map((item) => item.id)) });
       }
       setItems(await getItems(list.id, true));
       setSheet(null);
     } catch { toast("No se pudo guardar el producto", "error"); } finally { setBusy(false); }
   }
 
+  async function undoAddedItems(itemIds: string[]) {
+    try {
+      await Promise.all(itemIds.map((itemId) => removeItem(itemId)));
+      if (list) setItems(await getItems(list.id, true));
+      toast("Productos quitados", "info");
+    } catch { toast("No se pudieron deshacer los productos", "error"); }
+  }
+
   async function changeStatus(item: ShoppingItem, status: PurchaseStatus) {
     if (status === "purchased" && purchasingId) return;
+    const previousStatus = getStatus(item);
     try {
       const updated = await setItemStatus(item.id, status);
+      if (status !== previousStatus) navigator.vibrate?.(12);
       if (status === "purchased") {
         setPurchasingId(item.id);
-        toast("Producto enviado al historial", "success");
         await new Promise((resolve) => window.setTimeout(resolve, 360));
       }
       setItems((current) => current.map((entry) => entry.id === item.id ? updated : entry));
-      if (status === "omitted") toast("Producto omitido por ahora", "success");
-      if (status === "pending") toast("Producto devuelto a pendientes", "success");
+      if (status === "omitted") toast("Producto omitido por ahora", "success", { label: "Deshacer", onClick: () => void undoStatus(updated.id, previousStatus) });
+      if (status === "purchased") toast("Producto enviado al historial", "success", { label: "Deshacer", onClick: () => void undoStatus(updated.id, previousStatus) });
+      if (status === "pending" && previousStatus !== "pending") toast("Producto devuelto a pendientes", "success", { label: "Deshacer", onClick: () => void undoStatus(updated.id, previousStatus) });
     } catch { toast("No se pudo actualizar el producto", "error"); }
     finally { if (status === "purchased") setPurchasingId(null); }
   }
 
+  async function undoStatus(itemId: string, status: PurchaseStatus) {
+    try { const restored = await setItemStatus(itemId, status); setItems((current) => current.map((entry) => entry.id === itemId ? restored : entry)); toast("Acción deshecha", "info"); }
+    catch { toast("No se pudo deshacer la acción", "error"); }
+  }
+
   async function deleteItem(item: ShoppingItem) {
-    try { await removeItem(item.id); setItems((current) => current.filter((entry) => entry.id !== item.id)); toast("Producto eliminado", "success"); }
+    if (!window.confirm(`¿Eliminar "${item.name}" de la lista?`)) return;
+    try {
+      await removeItem(item.id);
+      setItems((current) => current.filter((entry) => entry.id !== item.id));
+      toast("Producto eliminado", "success", { label: "Deshacer", onClick: () => void undoDelete(item) });
+    }
     catch { toast("No se pudo eliminar el producto", "error"); }
+  }
+
+  async function undoDelete(item: ShoppingItem) {
+    if (!list) return;
+    try { const restored = await addItem(list.id, { name: item.name, quantity: item.quantity, unit: item.unit, category: item.category, note: item.note ?? "" }); setItems((current) => [...current, restored]); toast("Producto restaurado", "success"); }
+    catch { toast("No se pudo restaurar el producto", "error"); }
   }
 
   async function finish() {
     if (!list || !pending.length) return;
+    if (!window.confirm("¿Cerrar esta lista? Podrás restaurarla como un nuevo mandado desde Deshacer durante unos segundos.")) return;
+    const sourceListId = list.id;
     setBusy(true);
-    try { await completeList(list.id); toast("Lista completada", "success"); await load(); }
+    try { await completeList(sourceListId); await load(); toast("Lista completada", "success", { label: "Deshacer", onClick: () => void undoFinish(sourceListId) }); }
     catch { toast("No se pudo cerrar la lista", "error"); } finally { setBusy(false); }
+  }
+
+  async function undoFinish(sourceListId: string) {
+    setBusy(true);
+    try { await reuseList(sourceListId); await load(); toast("Lista restaurada como mandado activo", "success"); }
+    catch { toast("No se pudo restaurar la lista", "error"); }
+    finally { setBusy(false); }
   }
 
   if (loading) return <Loading />;
   if (setupRequired) return <HouseholdSetup onReady={() => { setSetupRequired(false); void load(); }} />;
-  return <div className="animate-page-enter h-full overflow-hidden">
-    <div className="mb-5 flex flex-col justify-between gap-3 pb-4 sm:mb-10 sm:gap-5 sm:border-b sm:border-app-border sm:pb-7 sm:flex-row sm:items-end">
-      <div><p className="mb-2 text-[11px] font-bold uppercase tracking-[0.22em] text-app-accent sm:mb-3 sm:text-xs">Semana en curso</p><h1 className="font-serif text-4xl font-bold tracking-[-0.04em] text-app-text sm:text-5xl md:text-6xl">El mandado</h1><p className="mt-2 max-w-md text-sm leading-6 text-app-text-muted sm:mt-3">{pending.length ? `${pending.length} ${pending.length === 1 ? "pendiente" : "pendientes"}` : "Todo al día"} · {list?.title}</p></div>
+  return <div className={`animate-page-enter ${shoppingMode ? "shopping-mode" : ""}`}>
+    <div className="mb-3 flex flex-col justify-between gap-2 pb-2 sm:mb-6 sm:gap-4 sm:border-b sm:border-app-border sm:pb-4 sm:flex-row sm:items-end">
+      <div className="flex min-w-0 items-start justify-between gap-3"><div><p className="mb-1 text-[11px] font-bold uppercase tracking-[0.22em] text-app-accent sm:mb-2 sm:text-xs">Semana en curso</p><h1 className="font-serif text-4xl font-bold tracking-[-0.04em] text-app-text sm:text-5xl md:text-6xl">El mandado</h1><p className="mt-1 max-w-md text-sm leading-6 text-app-text-muted sm:mt-2">{pending.length ? `${pending.length} ${pending.length === 1 ? "pendiente" : "pendientes"}` : "Todo al día"} · {list?.title}</p></div><button type="button" onClick={() => setShoppingMode(!shoppingMode)} aria-pressed={shoppingMode} aria-label={shoppingMode ? "Desactivar modo compra" : "Activar modo compra"} title={shoppingMode ? "Desactivar modo compra" : "Activar modo compra"} className={`mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 transition active:scale-95 ${shoppingMode ? "border-app-primary-strong bg-app-primary-strong text-app-on-strong shadow-md" : "border-app-border bg-app-surface text-app-text-muted hover:border-app-primary hover:text-app-primary"}`}><ShoppingCart size={21} /></button></div>
     </div>
     {error && <div className="mb-5 flex items-center justify-between rounded-xl bg-app-accent/10 px-4 py-3 text-sm text-app-accent"><span>{error}</span><button onClick={() => setError("")} aria-label="Cerrar aviso">×</button></div>}
-    <div className="mb-5 sm:mb-8"><button type="button" onClick={() => setSheet({ mode: "add" })} className="group -mx-2 flex min-h-16 w-[calc(100%+1rem)] items-center gap-3 rounded-2xl border-2 border-app-border bg-app-surface px-5 py-5 text-left shadow-sm transition hover:border-app-primary hover:shadow-md active:scale-[0.99] sm:mx-0 sm:w-full sm:px-4 sm:py-5"><Search size={20} className="shrink-0 text-app-primary" /><span className="flex-1 text-sm font-semibold text-app-text-muted">¿Qué falta en casa?</span><span className="hidden rounded-md border border-app-border bg-app-surface-muted px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-app-text-muted sm:inline">Agregar</span><CirclePlus size={21} className="text-app-primary transition-transform group-hover:rotate-90" /></button>{list?.note && <p className="mt-2 text-xs text-app-text-muted">{list.note}</p>}</div>
-    <section aria-live="polite">{pending.length === 0 && omitted.length === 0 ? <Empty /> : <><div className="mb-1 flex items-center justify-between border-b border-app-border pb-2 sm:mb-2 sm:pb-3"><h2 className="font-serif text-xl font-bold tracking-tight text-app-text sm:text-2xl">Pendientes</h2><span className="rounded-full bg-app-surface-strong px-3 py-1 text-sm font-bold text-app-primary">{pending.length}</span></div><div className="max-h-[52dvh] overflow-y-auto overscroll-contain pr-1 [-webkit-overflow-scrolling:touch] md:max-h-[28rem]">{groupedPending.map(({ category, items: categoryItems }) => <div key={category}><h3 className="sticky top-0 z-10 border-b border-app-border bg-app-bg/95 px-1 py-2 text-[10px] font-bold uppercase tracking-[0.16em] text-app-accent backdrop-blur">{categoryLabels[category]}</h3>{categoryItems.map((item) => <ItemRow key={item.id} item={item} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>)}{omitted.length > 0 && <div className="mt-3"><h3 className="sticky top-0 z-10 border-b border-app-border bg-app-bg/95 px-1 py-2 text-[10px] font-bold uppercase tracking-[0.16em] text-app-text-muted backdrop-blur">Omitidos por ahora</h3>{omitted.map((item) => <ItemRow key={item.id} item={item} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>}</div></>}</section>
-    {pending.length > 0 && <button onClick={() => void finish()} disabled={busy} className="mt-8 flex w-full items-center justify-center gap-2 rounded-lg border-2 border-app-primary px-4 py-3 text-sm font-bold uppercase tracking-[0.12em] text-app-primary hover:bg-app-primary-strong hover:text-app-on-strong disabled:opacity-50"><Check size={18} /> Terminé el mandado</button>}
-    {sheet && <ItemSheet mode={sheet.mode} item={sheet.item} busy={busy} onClose={() => setSheet(null)} onSave={saveItems} />}
+    <div className="mb-4 sm:mb-6"><button type="button" onClick={() => setSheet({ mode: "add" })} className="group -mx-2 flex min-h-14 w-[calc(100%+1rem)] items-center gap-3 rounded-2xl border-2 border-app-border bg-app-surface px-4 py-4 text-left shadow-sm transition hover:border-app-primary hover:shadow-md active:scale-[0.99] sm:mx-0 sm:w-full sm:px-4 sm:py-4"><Search size={20} className="shrink-0 text-app-primary" /><span className="flex-1 text-sm font-semibold text-app-text-muted">¿Qué falta en casa?</span><CirclePlus size={21} className="text-app-primary transition-transform group-hover:rotate-90" /></button><details className="group mt-1"><summary className="flex min-h-8 cursor-pointer list-none items-center justify-between rounded-xl px-1 text-xs font-semibold text-app-text-muted hover:text-app-primary"><span>Agregar rápido</span><ChevronDown size={16} className="transition-transform group-open:rotate-180" /></summary><div className="mt-1 flex gap-2 overflow-x-auto pb-1"><span className="sr-only">Productos frecuentes</span>{frequentProducts.map((product) => <button type="button" key={product} disabled={busy} onClick={() => void quickAdd(product)} className="min-h-10 shrink-0 rounded-full border border-app-border bg-app-surface px-3 py-2 text-xs font-semibold text-app-text transition hover:border-app-primary hover:text-app-primary disabled:opacity-50">{product}</button>)}</div></details>{list?.note && <p className="mt-1 text-xs text-app-text-muted">{list.note}</p>}</div>
+    <section aria-live="polite">{pending.length === 0 && omitted.length === 0 ? <Empty /> : <><div className="mb-1 flex items-center justify-between border-b border-app-border pb-1 sm:mb-2 sm:pb-2"><h2 className="font-serif text-xl font-bold tracking-tight text-app-text sm:text-2xl">Pendientes</h2><span className="rounded-full bg-app-surface-strong px-3 py-1 text-sm font-bold text-app-primary">{pending.length}</span></div><div className="space-y-1 pr-1">{groupedPending.map(({ category, items: categoryItems }) => <div key={category}><h3 className="sticky top-[5.5rem] z-10 border-b border-app-border bg-app-bg/95 px-1 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-app-accent backdrop-blur">{categoryLabels[category]}</h3>{categoryItems.map((item) => <ItemRow key={item.id} item={item} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>)}{omitted.length > 0 && <div className="mt-2"><h3 className="sticky top-[5.5rem] z-10 border-b border-app-border bg-app-bg/95 px-1 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-app-text-muted backdrop-blur">Omitidos por ahora</h3>{omitted.map((item) => <ItemRow key={item.id} item={item} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>}</div></>}</section>
+    {pending.length > 0 && <button onClick={() => void finish()} disabled={busy} className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border-2 border-app-primary px-4 py-3 text-sm font-bold uppercase tracking-[0.12em] text-app-primary hover:bg-app-primary-strong hover:text-app-on-strong disabled:opacity-50"><Check size={18} /> Terminé el mandado</button>}
+    {sheet && <ItemSheet mode={sheet.mode} item={sheet.item} existingItems={items.map(({ name, status }) => ({ name, status }))} busy={busy} onClose={() => setSheet(null)} onSave={saveItems} />}
     {detailItem && <ItemDetails item={detailItem} onClose={() => setDetailItem(null)} onEdit={() => { setDetailItem(null); setSheet({ mode: "edit", item: detailItem }); }} onStatus={(status) => { void changeStatus(detailItem, status); setDetailItem(null); }} />}
   </div>;
 }
@@ -154,7 +246,9 @@ function ItemRow({ item, isPurchasing = false, onInfo, onStatus, onDelete, onEdi
   function onTouchMove(event: React.TouchEvent) { if (startX.current !== null && Math.abs(event.touches[0].clientX - startX.current) > 10) moved.current = true; }
   function onTouchEnd(event: React.TouchEvent) { if (startX.current !== null) { const delta = event.changedTouches[0].clientX - startX.current; if (delta < -45) setSwiped(true); if (delta > 45) setSwiped(false); } startX.current = null; }
   const runAction = (action: () => void) => { setSwiped(false); action(); };
-  return <div className="relative overflow-hidden border-b border-app-border"><div className="absolute inset-y-0 right-0 flex w-28 items-stretch"><button type="button" onClick={() => runAction(() => onStatus(purchased ? "pending" : omitted ? "pending" : "purchased"))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-success text-app-on-strong disabled:opacity-70" disabled={isPurchasing} aria-label={purchased ? `Marcar ${item.name} como pendiente` : omitted ? `Devolver ${item.name} a pendientes` : "Marcar como comprado"}>{purchased || omitted ? <RotateCcw size={15} /> : <Check size={15} />}<span className="text-[9px] font-bold uppercase">{purchased || omitted ? "Volver" : "Listo"}</span></button><button type="button" onClick={() => runAction(() => onEdit(item))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-primary text-app-on-strong" aria-label={`Editar ${item.name}`}><Pencil size={15} /><span className="text-[9px] font-bold uppercase">Editar</span></button><button type="button" onClick={() => runAction(() => onDelete(item))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-accent text-app-on-strong" aria-label={`Eliminar ${item.name}`}><Trash2 size={15} /><span className="text-[9px] font-bold uppercase">Borrar</span></button></div><article aria-busy={isPurchasing} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} className={`relative bg-app-bg px-1 py-2 transition-transform duration-200 ${isPurchasing ? "pointer-events-none animate-purchase-out" : swiped ? "-translate-x-28" : "translate-x-0"}`}><div className="flex min-h-9 items-center gap-2"><button type="button" disabled={isPurchasing} onClick={() => onStatus(omitted ? "pending" : purchased ? "pending" : "purchased")} aria-label={`Marcar ${item.name} como ${purchased ? "pendiente" : omitted ? "pendiente" : "comprado"}`} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-app-primary transition-transform hover:bg-app-surface-muted active:scale-90 disabled:pointer-events-none">{isPurchasing ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-success text-app-on-strong animate-purchase-check"><Check size={13} /></span> : purchased ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-success text-app-on-strong"><Check size={13} /></span> : omitted ? <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-app-text-muted"><CircleOff size={12} /></span> : <span className="h-5 w-5 rounded-full border-2 border-app-primary" />}</button><button type="button" onClick={() => { if (moved.current) { moved.current = false; return; } onInfo(item); }} className={`min-w-0 flex-1 truncate text-left text-sm font-semibold ${purchased || omitted ? "text-app-text-muted" : "text-app-text"} ${purchased ? "line-through" : ""}`} aria-label={`Ver información de ${item.name}`}>{item.name}</button><button type="button" onClick={() => onEdit(item)} className="hidden rounded-lg p-1.5 text-app-text-muted transition-transform active:scale-90 hover:bg-app-surface-muted hover:text-app-primary sm:inline-flex" aria-label={`Editar ${item.name}`}><Pencil size={15} /></button><button type="button" onClick={() => onDelete(item)} className="hidden rounded-lg p-1.5 text-app-text-muted transition-transform active:scale-90 hover:bg-app-accent/10 hover:text-app-accent sm:inline-flex" aria-label={`Eliminar ${item.name}`}><Trash2 size={16} /></button></div></article></div>;
+  const quantityLabel = item.quantity ? `${item.quantity} ${item.unit}` : item.unit;
+  const addedBy = item.added_by_profile?.display_name ?? "Alguien";
+  return <div className="relative overflow-hidden border-b border-app-border"><div className="absolute inset-y-0 right-0 flex w-28 items-stretch"><button type="button" onClick={() => runAction(() => onStatus(purchased ? "pending" : omitted ? "pending" : "purchased"))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-success text-app-on-strong disabled:opacity-70" disabled={isPurchasing} aria-label={purchased ? `Marcar ${item.name} como pendiente` : omitted ? `Devolver ${item.name} a pendientes` : "Marcar como comprado"}>{purchased || omitted ? <RotateCcw size={15} /> : <Check size={15} />}<span className="text-[9px] font-bold uppercase">{purchased || omitted ? "Volver" : "Listo"}</span></button><button type="button" onClick={() => runAction(() => onEdit(item))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-primary text-app-on-strong" aria-label={`Editar ${item.name}`}><Pencil size={15} /><span className="text-[9px] font-bold uppercase">Editar</span></button><button type="button" onClick={() => runAction(() => onDelete(item))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-accent text-app-on-strong" aria-label={`Eliminar ${item.name}`}><Trash2 size={15} /><span className="text-[9px] font-bold uppercase">Borrar</span></button></div><article aria-busy={isPurchasing} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} className={`relative bg-app-bg px-1 py-2 transition-transform duration-200 ${isPurchasing ? "pointer-events-none animate-purchase-out" : swiped ? "-translate-x-28" : "translate-x-0"}`}><div className="flex min-h-9 items-center gap-2"><button type="button" disabled={isPurchasing} onClick={() => onStatus(omitted ? "pending" : purchased ? "pending" : "purchased")} aria-label={`Marcar ${item.name} como ${purchased ? "pendiente" : omitted ? "pendiente" : "comprado"}`} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-app-primary transition-transform hover:bg-app-surface-muted active:scale-90 disabled:pointer-events-none">{isPurchasing ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-success text-app-on-strong animate-purchase-check"><Check size={13} /></span> : purchased ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-success text-app-on-strong"><Check size={13} /></span> : omitted ? <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-app-text-muted"><CircleOff size={12} /></span> : <span className="h-5 w-5 rounded-full border-2 border-app-primary" />}</button><button type="button" onClick={() => { if (moved.current) { moved.current = false; return; } onInfo(item); }} className={`flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-semibold ${purchased || omitted ? "text-app-text-muted" : "text-app-text"}`} aria-label={`Ver información de ${item.name}`}><span className={`min-w-0 flex-1 truncate ${purchased ? "line-through" : ""}`}>{item.name}</span><span className="shrink-0 rounded-full bg-app-primary/10 px-1.5 py-0.5 text-[11px] font-bold leading-4 text-app-primary" aria-label={quantityLabel}>{quantityLabel}</span></button><span className="max-w-[34%] shrink-0 truncate text-right text-[10px] font-medium leading-4 text-app-text-muted sm:max-w-none sm:text-xs" aria-label={`Agregado por ${addedBy}`} title={addedBy}>· {addedBy}</span><button type="button" onClick={() => onEdit(item)} className="hidden rounded-lg p-1.5 text-app-text-muted transition-transform active:scale-90 hover:bg-app-surface-muted hover:text-app-primary sm:inline-flex" aria-label={`Editar ${item.name}`}><Pencil size={15} /></button><button type="button" onClick={() => onDelete(item)} className="hidden rounded-lg p-1.5 text-app-text-muted transition-transform active:scale-90 hover:bg-app-accent/10 hover:text-app-accent sm:inline-flex" aria-label={`Eliminar ${item.name}`}><Trash2 size={16} /></button></div></article></div>;
 }
 
 function ItemDetails({ item, onClose, onEdit, onStatus }: { item: ShoppingItem; onClose: () => void; onEdit: () => void; onStatus: (status: PurchaseStatus) => void }) {
@@ -166,24 +260,130 @@ function ItemDetails({ item, onClose, onEdit, onStatus }: { item: ShoppingItem; 
   return typeof document === "undefined" ? null : createPortal(<div className="fixed inset-0 z-[60] flex items-center justify-center bg-app-text/35 p-4 backdrop-blur-xl sm:p-5" role="dialog" aria-modal="true" aria-labelledby="product-details-title"><div className="animate-modal-in max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-[2rem] bg-app-bg p-6 shadow-2xl ring-4 ring-app-primary/10 sm:p-7"><div className="mb-6 flex items-start justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-app-accent">Información del producto</p><h2 id="product-details-title" className="mt-1 font-serif text-3xl font-bold tracking-tight text-app-text">{item.name}</h2></div><button type="button" onClick={onClose} aria-label="Cerrar" className="transition-transform active:scale-90"><X /></button></div><dl className="divide-y divide-app-border rounded-2xl border border-app-border bg-app-surface"><div className="flex items-center justify-between gap-4 px-4 py-3"><dt className="text-sm text-app-text-muted">Estado</dt><dd className="text-right text-sm font-semibold text-app-text">{statusLabel}</dd></div><div className="flex items-center justify-between gap-4 px-4 py-3"><dt className="text-sm text-app-text-muted">Categoría</dt><dd className="text-right text-sm font-semibold text-app-text">{categoryLabels[item.category]}</dd></div><div className="flex items-center justify-between gap-4 px-4 py-3"><dt className="text-sm text-app-text-muted">Cantidad</dt><dd className="text-right text-sm font-semibold text-app-text">{quantity}</dd></div><div className="flex items-start justify-between gap-4 px-4 py-3"><dt className="text-sm text-app-text-muted">Nota</dt><dd className="max-w-[65%] text-right text-sm font-semibold text-app-text">{item.note || "Sin notas"}</dd></div><div className="flex items-center justify-between gap-4 px-4 py-3"><dt className="text-sm text-app-text-muted">Agregado por</dt><dd className="text-right text-sm font-semibold text-app-text">{addedBy}<span className="block text-xs font-normal text-app-text-muted">{formatDate(item.created_at)}</span></dd></div>{status === "purchased" && <div className="flex items-center justify-between gap-4 px-4 py-3"><dt className="text-sm text-app-text-muted">Comprado por</dt><dd className="text-right text-sm font-semibold text-app-text">{purchasedBy}<span className="block text-xs font-normal text-app-text-muted">{formatDate(item.purchased_at)}</span></dd></div>}</dl><div className="mt-6 flex flex-col gap-2 sm:flex-row"><button type="button" onClick={onEdit} className="flex-1 rounded-xl border-2 border-app-primary px-4 py-3 text-sm font-bold text-app-primary transition hover:bg-app-primary hover:text-app-on-strong">Editar producto</button>{status === "pending" && <><button type="button" onClick={() => onStatus("omitted")} className="flex-1 rounded-xl border-2 border-app-border px-4 py-3 text-sm font-bold text-app-text-muted transition hover:border-app-accent hover:text-app-accent">Omitir</button><button type="button" onClick={() => onStatus("purchased")} className="flex-1 rounded-xl bg-app-primary-strong px-4 py-3 text-sm font-bold text-app-on-strong transition hover:brightness-95">Marcar como listo</button></>}{status === "omitted" && <button type="button" onClick={() => onStatus("pending")} className="flex-1 rounded-xl bg-app-primary-strong px-4 py-3 text-sm font-bold text-app-on-strong">Volver a pendientes</button>}{status === "purchased" && <button type="button" onClick={() => onStatus("pending")} className="flex-1 rounded-xl bg-app-primary-strong px-4 py-3 text-sm font-bold text-app-on-strong">Volver a pendientes</button>}</div></div></div>, document.body);
 }
 
-function ItemSheet({ mode, item, busy, onClose, onSave }: { mode: "add" | "edit"; item?: ShoppingItem; busy: boolean; onClose: () => void; onSave: (drafts: ItemDraft[]) => Promise<void> }) {
+function ItemSheet({ mode, item, existingItems, busy, onClose, onSave }: { mode: "add" | "edit"; item?: ShoppingItem; existingItems: Array<Pick<ShoppingItem, "name" | "status">>; busy: boolean; onClose: () => void; onSave: (drafts: ItemDraft[], learned?: HouseholdProductInput[]) => Promise<void> }) {
   const [name, setName] = useState(item?.name ?? "");
   const [quantity, setQuantity] = useState(item?.quantity ?? "");
   const [unit, setUnit] = useState(item?.unit ?? "pieza");
   const [category, setCategory] = useState<ItemCategory | "">(item?.category ?? "");
   const [note, setNote] = useState(item?.note ?? "");
   const [validation, setValidation] = useState("");
+  const [interpreting, setInterpreting] = useState(false);
+  const [suggestions, setSuggestions] = useState<HouseholdProduct[]>([]);
+  const [activeSuggestion, setActiveSuggestion] = useState(0);
+  const [selectedProduct, setSelectedProduct] = useState<HouseholdProduct | null>(null);
+  const [selectedAlias, setSelectedAlias] = useState("");
+  const [preview, setPreview] = useState<{ items: AiItem[]; needsReview: boolean; usedAi: boolean; message?: string } | null>(null);
+  const inputAreaRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement | HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (mode !== "add") return;
+    const query = cleanCapturedProductName(name).trim();
+    if (query.length < 2) { setSuggestions([]); setActiveSuggestion(0); return; }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void searchHouseholdProducts(query, controller.signal).then((products) => {
+        if (!controller.signal.aborted) { setSuggestions(products); setActiveSuggestion(0); }
+      }).catch(() => undefined);
+    }, 250);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [mode, name]);
+
+  useEffect(() => {
+    const closeSuggestions = (event: MouseEvent) => {
+      if (inputAreaRef.current && !inputAreaRef.current.contains(event.target as Node)) setSuggestions([]);
+    };
+    document.addEventListener("mousedown", closeSuggestions);
+    return () => document.removeEventListener("mousedown", closeSuggestions);
+  }, []);
+
+  function catalogDraft(rawText: string, product: HouseholdProduct): ItemDraft {
+    const explicit = extractExplicitProductDetails(rawText);
+    const variant = extractVariantNote(rawText, product.canonical_name, product.matched_alias);
+    return {
+      name: product.canonical_name,
+      quantity: explicit?.quantity ?? product.default_quantity,
+      unit: explicit?.unit ?? product.default_unit,
+      category: product.default_category,
+      note: combineProductNotes(product.default_note, variant),
+    };
+  }
+
+  function learnedFor(items: AiItem[], sourceText: string): HouseholdProductInput[] {
+    const entries = splitProductText(sourceText);
+    return items.map((entry, index) => ({
+      alias: entry.matched_alias || cleanCapturedProductName(entries[index] ?? entry.name) || entry.name,
+      canonical_name: entry.name,
+      quantity: entry.quantity || "1",
+      unit: entry.unit || "pieza",
+      category: entry.category,
+      note: entry.note || "",
+    }));
+  }
+
+  function selectSuggestion(product: HouseholdProduct) {
+    const raw = name.trim();
+    const captured = cleanCapturedProductName(raw);
+    const alias = product.matched_alias || product.canonical_name;
+    setSelectedProduct(product);
+    setSelectedAlias(captured || alias);
+    setSuggestions([]);
+    setActiveSuggestion(0);
+    const hasExplicitDetails = Boolean(extractExplicitProductDetails(raw));
+    const variant = extractVariantNote(raw, product.canonical_name, product.matched_alias);
+    if (!hasExplicitDetails && !variant && (normalizeProductName(captured) === normalizeProductName(alias) || normalizeProductName(captured) === normalizeProductName(product.canonical_name))) setName(product.canonical_name);
+    inputRef.current?.focus();
+  }
+
+  function handleInputKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) {
+    if (!suggestions.length) {
+      if (event.key === "Escape") setSuggestions([]);
+      return;
+    }
+    if (event.key === "ArrowDown") { event.preventDefault(); setActiveSuggestion((current) => (current + 1) % suggestions.length); }
+    if (event.key === "ArrowUp") { event.preventDefault(); setActiveSuggestion((current) => (current - 1 + suggestions.length) % suggestions.length); }
+    if (event.key === "Enter") { event.preventDefault(); selectSuggestion(suggestions[activeSuggestion] ?? suggestions[0]); }
+    if (event.key === "Escape") { event.preventDefault(); setSuggestions([]); }
+  }
+
+  async function interpret() {
+    const text = name.trim();
+    if (!text) { setValidation("Escribe al menos un producto."); return; }
+    if (text.length > 500) { setValidation("La frase puede tener hasta 500 caracteres."); return; }
+    setValidation("");
+    setInterpreting(true);
+    try {
+      if (selectedProduct && splitProductText(text).length === 1) {
+        await onSave([catalogDraft(text, selectedProduct)], [{ alias: selectedAlias || cleanCapturedProductName(text), canonical_name: selectedProduct.canonical_name, quantity: catalogDraft(text, selectedProduct).quantity ?? "1", unit: catalogDraft(text, selectedProduct).unit, category: selectedProduct.default_category, note: catalogDraft(text, selectedProduct).note }]);
+        return;
+      }
+      const result = await parseAiItems(text, existingItems);
+      const clear = result.items.length > 0 && !result.needs_review && result.items.every((entry) => entry.confidence >= 0.85);
+      if (clear) {
+        await onSave(result.items.map(({ name: itemName, quantity: itemQuantity, unit: itemUnit, category: itemCategory, note: itemNote }) => ({ name: itemName, quantity: itemQuantity || "1", unit: itemUnit, category: itemCategory, note: itemNote })), learnedFor(result.items, text));
+        return;
+      }
+      setPreview({ items: result.items, needsReview: result.needs_review, usedAi: result.used_ai, message: result.message });
+    } catch {
+      const fallback = parseLocalProducts(text).map((entry) => ({ ...entry, quantity: entry.quantity ?? "1", confidence: entry.category === "otros" ? 0.6 : 0.88 }));
+      const clear = fallback.length > 0 && fallback.every((entry) => entry.confidence >= 0.85);
+      if (clear) await onSave(fallback, learnedFor(fallback, text));
+      else setPreview({ items: fallback, needsReview: true, usedAi: false, message: "No pude interpretar todo automáticamente. Puedes agregarlo manualmente." });
+    } finally { setInterpreting(false); }
+  }
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    const names = mode === "add" ? name.split(/[\n,]/).map((entry) => entry.trim()).filter(Boolean) : [name.trim()];
-    if (!names.length) return setValidation("Escribe al menos un producto.");
-    if (names.some((entry) => entry.length > 120)) return setValidation("Cada producto puede tener hasta 120 caracteres.");
+    const names = mode === "add" ? splitProductText(name) : [name.trim()];
+    if (!names.length || !names[0]) { setValidation("Escribe al menos un producto."); return; }
+    if (name.length > 500) { setValidation("La frase puede tener hasta 500 caracteres."); return; }
+    if (names.some((entry) => entry.length > 120)) { setValidation("Cada producto puede tener hasta 120 caracteres."); return; }
     setValidation("");
-    void onSave(names.map((entry) => mode === "add" ? { name: entry, ...inferProductDetails(entry) } : { name: entry, quantity: quantity.trim() || null, unit, category: category || inferProductDetails(entry).category, note: note.trim() }));
+    if (mode === "add") return void interpret();
+    void onSave([{ name: names[0], quantity: quantity.trim() || null, unit, category: category || inferProductDetails(names[0]).category, note: note.trim() }]);
   }
 
-  return typeof document === "undefined" ? null : createPortal(<div className="fixed inset-0 z-[60] flex items-center justify-center bg-app-text/15 p-4 backdrop-blur-[2px] animate-modal-overlay-in sm:p-5" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><form onSubmit={submit} className="animate-modal-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[2rem] bg-app-bg p-6 shadow-2xl ring-4 ring-app-primary/10"><div className="mb-5 flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-app-accent">{mode === "edit" ? "Editar" : "Nuevo producto"}</p><h2 id="sheet-title" className="mt-1 font-serif text-2xl font-bold text-app-text">{mode === "edit" ? "Ajusta el producto" : "¿Qué falta en casa?"}</h2></div><button type="button" onClick={onClose} aria-label="Cerrar" className="transition-transform active:scale-90"><X /></button></div><label className="block text-sm font-bold text-app-text"><span className="sr-only">Producto</span><span className="flex items-start gap-3 rounded-2xl border-2 border-app-border bg-app-surface px-4 py-4 shadow-sm transition focus-within:border-app-primary focus-within:shadow-md"><Search size={22} className="mt-0.5 shrink-0 text-app-primary" />{mode === "add" ? <textarea autoFocus rows={3} maxLength={800} value={name} onChange={(event) => { setName(event.target.value); setValidation(""); }} className="min-h-24 min-w-0 flex-1 resize-none bg-transparent text-base font-normal leading-7 text-app-text outline-none placeholder:text-app-text-muted" placeholder="Escribe un producto por línea…" /> : <input autoFocus maxLength={120} value={name} onChange={(event) => { setName(event.target.value); setValidation(""); }} className="min-w-0 flex-1 bg-transparent text-base font-normal text-app-text outline-none placeholder:text-app-text-muted" placeholder="Escribe algo para la lista…" />}</span></label>{mode === "edit" && <><div className="mt-4 grid grid-cols-2 gap-3"><label className="text-xs font-bold uppercase tracking-[0.12em] text-app-text-muted">Cantidad<input value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Ej. 2" className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-app-text outline-none focus:border-app-primary" /></label><label className="text-xs font-bold uppercase tracking-[0.12em] text-app-text-muted">Unidad<select value={unit} onChange={(event) => setUnit(event.target.value)} className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-app-text outline-none focus:border-app-primary"><option value="pieza">Pieza</option><option value="paquete">Paquete</option><option value="kg">Kg</option><option value="litro">Litro</option><option value="botella">Botella</option><option value="caja">Caja</option><option value="bolsa">Bolsa</option></select></label></div><label className="mt-3 block text-xs font-bold uppercase tracking-[0.12em] text-app-text-muted">Categoría<select value={category} onChange={(event) => setCategory(event.target.value as ItemCategory | "")} className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-app-text outline-none focus:border-app-primary"><option value="">Automática</option>{categories.map((entry) => <option key={entry} value={entry}>{categoryLabels[entry]}</option>)}</select></label><label className="mt-3 block text-xs font-bold uppercase tracking-[0.12em] text-app-text-muted">Nota rápida<input value={note} onChange={(event) => setNote(event.target.value)} maxLength={160} placeholder="Marca, tamaño o presentación" className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-app-text outline-none focus:border-app-primary" /></label></>}{validation && <p className="mt-3 text-sm text-app-accent">{validation}</p>}<button type="submit" disabled={busy || !name.trim()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-app-primary-strong px-4 py-3.5 font-bold text-app-on-strong transition-transform active:scale-[0.98] disabled:opacity-60">{busy && <LoaderCircle className="animate-spin" size={18} />} {mode === "edit" ? "Guardar" : "Agregar a la lista"}</button></form></div>, document.body);
+  return typeof document === "undefined" ? null : createPortal(<div className="fixed inset-0 z-[60] flex items-center justify-center bg-app-text/15 p-4 backdrop-blur-[2px] animate-modal-overlay-in sm:p-5" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><form onSubmit={submit} className="animate-modal-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[2rem] bg-app-bg p-6 shadow-2xl ring-4 ring-app-primary/10"><div className="mb-5 flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-app-accent">{mode === "edit" ? "Editar" : "Nuevo producto"}</p><h2 id="sheet-title" className="mt-1 font-serif text-2xl font-bold text-app-text">{mode === "edit" ? "Ajusta el producto" : "¿Qué falta en casa?"}</h2></div><button type="button" onClick={onClose} aria-label="Cerrar" className="transition-transform active:scale-90"><X /></button></div><div ref={inputAreaRef} className="relative"><label className="block text-sm font-bold text-app-text"><span className="sr-only">Producto</span><span className="flex items-start gap-3 rounded-2xl border-2 border-app-border bg-app-surface px-4 py-4 shadow-sm transition focus-within:border-app-primary focus-within:shadow-md"><Search size={22} className="mt-0.5 shrink-0 text-app-primary" />{mode === "add" ? <textarea ref={inputRef as React.RefObject<HTMLTextAreaElement>} autoFocus rows={3} maxLength={500} value={name} onKeyDown={handleInputKeyDown} onChange={(event) => { setName(event.target.value); setSelectedProduct(null); setSelectedAlias(""); setValidation(""); setPreview(null); }} role="combobox" aria-expanded={suggestions.length > 0} aria-controls="household-product-suggestions" aria-activedescendant={suggestions[activeSuggestion] ? `household-product-${suggestions[activeSuggestion].id}` : undefined} className="min-h-24 min-w-0 flex-1 resize-none bg-transparent text-base font-normal leading-7 text-app-text outline-none placeholder:text-app-text-muted" placeholder="Ej. 3 litros de coca, chips moradas…" /> : <input ref={inputRef as React.RefObject<HTMLInputElement>} autoFocus maxLength={120} value={name} onKeyDown={handleInputKeyDown} onChange={(event) => { setName(event.target.value); setValidation(""); }} className="min-w-0 flex-1 bg-transparent text-base font-normal text-app-text outline-none placeholder:text-app-text-muted" placeholder="Escribe algo para la lista…" />}</span></label>{mode === "add" && suggestions.length > 0 && <div id="household-product-suggestions" role="listbox" aria-label="Productos conocidos de tu casa" className="absolute inset-x-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-xl border border-app-border bg-app-surface p-1 shadow-xl">{suggestions.map((product, index) => <button type="button" role="option" aria-selected={index === activeSuggestion} id={`household-product-${product.id}`} key={product.id} onMouseDown={(event) => event.preventDefault()} onClick={() => selectSuggestion(product)} className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left ${index === activeSuggestion ? "bg-app-primary/10" : "hover:bg-app-surface-muted"}`}><span className="min-w-0"><strong className="block truncate text-sm text-app-text">{product.canonical_name}</strong><span className="block truncate text-[11px] text-app-text-muted">{categoryLabels[product.default_category]} · {product.default_unit}{product.usage_count ? ` · usado ${product.usage_count} veces` : ""}</span></span><span className="shrink-0 text-app-primary">›</span></button>)}</div>}{selectedProduct && <p className="mt-2 text-xs font-semibold text-app-primary">Usaré <strong>{selectedProduct.canonical_name}</strong> · {selectedProduct.default_unit}</p>}</div>{mode === "add" && <button type="button" onClick={() => void interpret()} disabled={interpreting || !name.trim()} className="mt-2 flex items-center gap-1.5 text-xs font-bold text-app-primary hover:underline disabled:opacity-60">{interpreting ? <LoaderCircle size={14} className="animate-spin" /> : "✦"} Agregar entendiendo la frase</button>}{preview && mode === "add" && <AiItemsPreview items={preview.items} needsReview={preview.needsReview} usedAi={preview.usedAi} message={preview.message} busy={busy} onChange={(index, changes) => setPreview((current) => current ? { ...current, items: current.items.map((entry, entryIndex) => entryIndex === index ? { ...entry, ...changes } : entry) } : current)} onRemove={(index) => setPreview((current) => current ? { ...current, items: current.items.filter((_, entryIndex) => entryIndex !== index) } : current)} onConfirm={() => void onSave(preview.items.map((entry) => ({ name: entry.name, quantity: entry.quantity || "1", unit: entry.unit, category: entry.category, note: entry.note })), learnedFor(preview.items, name))} onCancel={() => setPreview(null)} />}{mode === "edit" && <><div className="mt-4 grid grid-cols-2 gap-3"><label className="text-xs font-bold uppercase tracking-[0.12em] text-app-text-muted">Cantidad<input value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Ej. 2" className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-app-text outline-none focus:border-app-primary" /></label><label className="text-xs font-bold uppercase tracking-[0.12em] text-app-text-muted">Unidad<select value={unit} onChange={(event) => setUnit(event.target.value)} className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-app-text outline-none focus:border-app-primary"><option value="pieza">Pieza</option><option value="paquete">Paquete</option><option value="kg">Kg</option><option value="litro">Litro</option><option value="botella">Botella</option><option value="caja">Caja</option><option value="bolsa">Bolsa</option></select></label></div><label className="mt-3 block text-xs font-bold uppercase tracking-[0.12em] text-app-text-muted">Categoría<select value={category} onChange={(event) => setCategory(event.target.value as ItemCategory | "")} className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-app-text outline-none focus:border-app-primary"><option value="">Automática</option>{categories.map((entry) => <option key={entry} value={entry}>{categoryLabels[entry]}</option>)}</select></label><label className="mt-3 block text-xs font-bold uppercase tracking-[0.12em] text-app-text-muted">Nota rápida<input value={note} onChange={(event) => setNote(event.target.value)} maxLength={160} placeholder="Marca, tamaño o presentación" className="mt-1 w-full rounded-xl border border-app-border bg-app-surface px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-app-text outline-none focus:border-app-primary" /></label></>}{validation && <p className="mt-3 text-sm text-app-accent">{validation}</p>}{(!preview || mode === "edit") && <button type="submit" disabled={busy || interpreting || !name.trim()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-app-primary-strong px-4 py-3.5 font-bold text-app-on-strong transition-transform active:scale-[0.98] disabled:opacity-60">{busy || interpreting ? "Agregando…" : mode === "edit" ? "Guardar" : "Agregar a la lista"}</button>}</form></div>, document.body);
 }
 
 function getStatus(item: ShoppingItem): PurchaseStatus { return item.status ?? (item.is_purchased ? "purchased" : "pending"); }

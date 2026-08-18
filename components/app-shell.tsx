@@ -36,8 +36,8 @@ export function AppShell({ children, homeName }: { children: React.ReactNode; ho
               <span className="block text-[11px] font-bold uppercase tracking-[0.16em] text-app-success">Lista compartida · {homeName}</span>
             </span>
           </Link>
-          {pathname === "/casa/mandado" && <button type="button" onClick={() => window.dispatchEvent(new Event("refresh-list"))} className="ml-auto mr-1 rounded-xl p-2 text-app-text-muted transition-transform active:scale-90 hover:text-app-primary md:hidden" aria-label="Actualizar lista" title="Actualizar lista"><RefreshCw size={19} /></button>}
-          <button className="rounded-xl p-2 text-app-text transition-transform active:scale-90 md:hidden" aria-label="Abrir menú" onClick={() => setMenuOpen(!menuOpen)}>
+          {pathname === "/casa/mandado" && <button type="button" onClick={() => window.dispatchEvent(new Event("refresh-list"))} className="ml-auto mr-1 min-h-11 min-w-11 rounded-xl p-2 text-app-text-muted transition-transform active:scale-90 hover:text-app-primary md:hidden" aria-label="Actualizar lista" title="Actualizar lista"><RefreshCw size={19} /></button>}
+          <button type="button" className="min-h-11 min-w-11 rounded-xl p-2 text-app-text transition-transform active:scale-90 md:hidden" aria-label="Abrir menú" onClick={() => setMenuOpen(!menuOpen)}>
             {menuOpen ? <X size={22} /> : <MoreVertical size={22} />}
           </button>
           <nav className="hidden items-center gap-5 md:flex" aria-label="Navegación principal">
@@ -47,8 +47,8 @@ export function AppShell({ children, homeName }: { children: React.ReactNode; ho
               </Link>
             ))}
             {pathname === "/casa/mandado" && <button type="button" onClick={() => window.dispatchEvent(new Event("refresh-list"))} className="ml-1 border-l border-app-border pl-5 text-app-text-muted hover:text-app-primary" aria-label="Actualizar lista" title="Actualizar lista"><RefreshCw size={18} /></button>}
-            <button onClick={toggleTheme} className="ml-1 border-l border-app-border pl-5 text-app-text-muted hover:text-app-text" aria-label="Cambiar tema">{theme === "light" ? <Moon size={18} /> : theme === "dark" ? <Sparkles size={18} /> : <Sun size={18} />}</button>
-            <button onClick={signOut} className="text-app-text-muted hover:text-app-accent" aria-label="Cerrar sesión" title="Cerrar sesión"><LogOut size={18} /></button>
+            <button type="button" onClick={toggleTheme} className="ml-1 min-h-11 min-w-11 border-l border-app-border pl-5 text-app-text-muted hover:text-app-text" aria-label="Cambiar tema">{theme === "light" ? <Moon size={18} /> : theme === "dark" ? <Sparkles size={18} /> : <Sun size={18} />}</button>
+            <button type="button" onClick={signOut} className="min-h-11 min-w-11 text-app-text-muted hover:text-app-accent" aria-label="Cerrar sesión" title="Cerrar sesión"><LogOut size={18} /></button>
           </nav>
         </div>
         {menuOpen && (
@@ -64,7 +64,7 @@ export function AppShell({ children, homeName }: { children: React.ReactNode; ho
           </nav>
         )}
       </header>
-      <main className={`animate-page-enter mx-auto max-w-6xl px-5 md:px-10 ${pathname === "/casa/mandado" ? "h-[calc(100dvh-5.5rem)] overflow-hidden py-5 pb-24 md:h-auto md:overflow-visible md:py-16 md:pb-16" : "py-10 pb-28 md:py-16 md:pb-16"}`}>{children}</main>
+      <main className={`animate-page-enter mx-auto min-h-[calc(100dvh-5.5rem)] max-w-6xl px-5 pb-28 md:min-h-0 md:px-10 ${pathname === "/casa/mandado" ? "py-3 md:py-12 md:pb-16" : "py-10 md:py-16 md:pb-16"}`}>{children}</main>
       <nav className="fixed bottom-0 left-0 right-0 z-20 grid grid-cols-2 items-end border-t border-app-border bg-app-bg/95 px-6 pb-[max(0.55rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur md:hidden" aria-label="Navegación inferior">
         <Link href="/casa/mandado" className={`flex flex-col items-center gap-1 py-2 text-[11px] font-semibold transition-transform active:scale-90 ${pathname === "/casa/mandado" ? "text-app-accent" : "text-app-text-muted"}`}><ClipboardList size={19} className={pathname === "/casa/mandado" ? "animate-nav-pop" : ""} />Lista</Link>
         <Link href="/casa/historial" className={`flex flex-col items-center gap-1 py-2 text-[11px] font-semibold transition-transform active:scale-90 ${pathname === "/casa/historial" ? "text-app-accent" : "text-app-text-muted"}`}><History size={19} className={pathname === "/casa/historial" ? "animate-nav-pop" : ""} />Historial</Link>

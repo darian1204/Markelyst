@@ -1,18 +1,22 @@
 import "server-only";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, ShoppingItem, ShoppingList, ItemDraft } from "@/lib/types";
+import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, ShoppingItem, ShoppingList, ItemDraft, AliasSuggestion, HistorySummaryData, ItemCategory, ProductAlias, HouseholdProduct, HouseholdProductInput } from "@/lib/types";
+import { combineProductNotes, normalizeProductName } from "@/lib/product-utils";
 
 export type { ItemDraft } from "@/lib/types";
 
 const listColumns = "id, household_id, title, status, note, created_by, completed_by, created_at, updated_at, completed_at";
 const itemColumns = "id, shopping_list_id, name, quantity, unit, category, note, status, is_purchased, added_by, purchased_by, created_at, updated_at, purchased_at";
+const productAliasColumns = "id, household_id, alias, canonical_name, normalized_name, quantity, unit, category, default_note, usage_count, last_used_at, updated_at, created_by, created_at";
 
 type SupabaseClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
 const CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
+const HISTORY_SUMMARY_CACHE_MS = 24 * 60 * 60 * 1000;
 let cleanupStartedAt = 0;
 let cleanupPromise: Promise<void> | null = null;
+const historySummaryCache = new Map<string, { expiresAt: number; data: HistorySummaryData }>();
 
 async function cleanupOldData(supabase: SupabaseClient) {
   const now = Date.now();
@@ -245,4 +249,140 @@ export async function getItemHouseholdId(itemId: string) {
   const { data } = await supabase.from("shopping_items").select("shopping_lists!inner(household_id)").eq("id", itemId).maybeSingle();
   const list = (data as { shopping_lists?: { household_id: string } | { household_id: string }[] } | null)?.shopping_lists;
   return (Array.isArray(list) ? list[0]?.household_id : list?.household_id) as string | undefined;
+}
+
+export async function findProductAliases(householdId: string, aliases: string[]): Promise<AliasSuggestion[]> {
+  const normalizedAliases = [...new Set(aliases.map((alias) => alias.trim().toLocaleLowerCase()).filter(Boolean))];
+  if (!normalizedAliases.length) return [];
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("product_aliases").select("alias, canonical_name, quantity, unit, category").eq("household_id", householdId).in("alias", normalizedAliases);
+  if (error) throw error;
+  return (data ?? []) as AliasSuggestion[];
+}
+
+export async function createProductAlias(householdId: string, userId: string, alias: string, canonicalName: string, quantity: string, unit: string, category: ItemCategory): Promise<ProductAlias> {
+  const supabase = await createSupabaseServerClient();
+  const normalizedAlias = alias.trim().toLocaleLowerCase();
+  const normalizedCanonical = normalizeProductName(canonicalName);
+  const { data, error } = await supabase.from("product_aliases").insert({ household_id: householdId, alias: normalizedAlias, canonical_name: canonicalName.trim(), normalized_name: normalizedCanonical, quantity: quantity.trim() || "1", unit: unit.trim() || "pieza", category, default_note: "", created_by: userId }).select(productAliasColumns).maybeSingle();
+  if (!error && data) return data as ProductAlias;
+  if (error?.code === "23505") {
+    const existing = await supabase.from("product_aliases").select(productAliasColumns).eq("household_id", householdId).eq("alias", normalizedAlias).single();
+    if (existing.error) throw existing.error;
+    return existing.data as ProductAlias;
+  }
+  throw error ?? new Error("No se pudo guardar el alias.");
+}
+
+function productFromAliasRow(row: Record<string, unknown>, matchedAlias?: string): HouseholdProduct {
+  return {
+    id: String(row.id),
+    canonical_name: String(row.canonical_name),
+    normalized_name: String(row.normalized_name || normalizeProductName(String(row.canonical_name))),
+    default_quantity: String(row.quantity || "1"),
+    default_unit: String(row.unit || "pieza"),
+    default_category: row.category as ItemCategory,
+    default_note: String(row.default_note || ""),
+    usage_count: Number(row.usage_count || 0),
+    last_used_at: typeof row.last_used_at === "string" ? row.last_used_at : null,
+    ...(matchedAlias ? { matched_alias: matchedAlias } : {}),
+  };
+}
+
+function catalogScore(row: Record<string, unknown>, query: string) {
+  const canonical = normalizeProductName(String(row.canonical_name || ""));
+  const normalized = normalizeProductName(String(row.normalized_name || row.canonical_name || ""));
+  const alias = normalizeProductName(String(row.alias || ""));
+  if (canonical === query || normalized === query || alias === query) return 0;
+  if (canonical.startsWith(query) || normalized.startsWith(query)) return 1;
+  if (alias.startsWith(query)) return 2;
+  if (canonical.includes(query) || normalized.includes(query) || alias.includes(query)) return 3;
+  return 99;
+}
+
+export async function searchHouseholdProducts(householdId: string, query: string): Promise<HouseholdProduct[]> {
+  const normalizedQuery = normalizeProductName(query);
+  if (normalizedQuery.length < 2) return [];
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("product_aliases").select(productAliasColumns).eq("household_id", householdId).order("usage_count", { ascending: false }).order("last_used_at", { ascending: false, nullsFirst: false }).limit(100);
+  if (error) throw error;
+  const seen = new Set<string>();
+  return (data ?? [])
+    .map((row) => row as Record<string, unknown>)
+    .map((row) => ({ row, score: catalogScore(row, normalizedQuery) }))
+    .filter(({ score }) => score < 99)
+    .sort((a, b) => a.score - b.score || Number(b.row.usage_count || 0) - Number(a.row.usage_count || 0) || String(b.row.last_used_at || "").localeCompare(String(a.row.last_used_at || "")))
+    .flatMap(({ row }) => {
+      const key = String(row.normalized_name || normalizeProductName(String(row.canonical_name || "")));
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [productFromAliasRow(row, String(row.alias || ""))];
+    })
+    .slice(0, 5);
+}
+
+export async function upsertHouseholdProduct(householdId: string, userId: string, input: HouseholdProductInput): Promise<HouseholdProduct> {
+  const supabase = await createSupabaseServerClient();
+  const canonicalName = input.canonical_name.trim();
+  const normalizedCanonical = normalizeProductName(canonicalName);
+  const alias = input.alias.trim() || canonicalName;
+  const normalizedAlias = normalizeProductName(alias);
+  const now = new Date().toISOString();
+  const existingRows = await supabase.from("product_aliases").select(productAliasColumns).eq("household_id", householdId).eq("normalized_name", normalizedCanonical).order("usage_count", { ascending: false }).limit(20);
+  if (existingRows.error) throw existingRows.error;
+  const current = (existingRows.data ?? [])[0] as Record<string, unknown> | undefined;
+  const usageCount = Number(current?.usage_count || 0) + 1;
+  const base = { canonical_name: canonicalName, normalized_name: normalizedCanonical, quantity: input.quantity.trim() || "1", unit: input.unit.trim() || "pieza", category: input.category, default_note: combineProductNotes(String(current?.default_note || ""), input.note.trim()), updated_at: now };
+  let canonicalRow: Record<string, unknown> | null = null;
+  if (current?.id) {
+    const updated = await supabase.from("product_aliases").update({ ...base, usage_count: usageCount, last_used_at: now }).eq("id", current.id).select(productAliasColumns).single();
+    if (updated.error) throw updated.error;
+    canonicalRow = updated.data as Record<string, unknown>;
+  } else {
+    const inserted = await supabase.from("product_aliases").insert({ household_id: householdId, alias: normalizedCanonical, ...base, usage_count: usageCount, last_used_at: now, created_by: userId }).select(productAliasColumns).single();
+    if (inserted.error?.code === "23505") {
+      const retry = await supabase.from("product_aliases").select(productAliasColumns).eq("household_id", householdId).eq("normalized_name", normalizedCanonical).limit(1).single();
+      if (retry.error) throw retry.error;
+      const updated = await supabase.from("product_aliases").update({ ...base, usage_count: Number(retry.data.usage_count || 0) + 1, last_used_at: now }).eq("id", retry.data.id).select(productAliasColumns).single();
+      if (updated.error) throw updated.error;
+      canonicalRow = updated.data as Record<string, unknown>;
+    } else {
+      if (inserted.error) throw inserted.error;
+      canonicalRow = inserted.data as Record<string, unknown>;
+    }
+  }
+  if (normalizedAlias !== normalizedCanonical) {
+    const aliasRow = await supabase.from("product_aliases").upsert({ household_id: householdId, alias: normalizedAlias, ...base, usage_count: 0, created_by: userId }, { onConflict: "household_id,alias", ignoreDuplicates: false }).select(productAliasColumns).single();
+    if (aliasRow.error) throw aliasRow.error;
+  }
+  return productFromAliasRow(canonicalRow ?? base, alias);
+}
+
+export async function getHistorySummaryData(householdId: string, refresh = false): Promise<HistorySummaryData> {
+  const cached = historySummaryCache.get(householdId);
+  if (!refresh && cached && cached.expiresAt > Date.now()) return cached.data;
+
+  const supabase = await createSupabaseServerClient();
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabase.from("shopping_items").select("name, category, purchased_at, shopping_lists!inner(household_id)").eq("shopping_lists.household_id", householdId).eq("status", "purchased").gte("purchased_at", since).not("purchased_at", "is", null);
+  if (error) throw error;
+
+  const byCategory: Partial<Record<ItemCategory, number>> = {};
+  const byProduct = new Map<string, { name: string; count: number }>();
+  for (const row of (data ?? []) as Array<{ name?: string; category?: ItemCategory }>) {
+    if (row.category) byCategory[row.category] = (byCategory[row.category] ?? 0) + 1;
+    const name = row.name?.trim();
+    if (!name) continue;
+    const key = name.toLocaleLowerCase();
+    const current = byProduct.get(key);
+    byProduct.set(key, { name: current?.name ?? name, count: (current?.count ?? 0) + 1 });
+  }
+  const summary: HistorySummaryData = {
+    period: "30_days",
+    totalPurchases: data?.length ?? 0,
+    byCategory,
+    frequentProducts: [...byProduct.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "es")).slice(0, 8),
+  };
+  historySummaryCache.set(householdId, { expiresAt: Date.now() + HISTORY_SUMMARY_CACHE_MS, data: summary });
+  return summary;
 }

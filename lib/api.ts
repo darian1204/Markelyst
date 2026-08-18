@@ -1,10 +1,31 @@
-import type { AuthUser, Household, HouseholdMember, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ShoppingItem, ShoppingList } from "./types";
+import type { AiParseResponse, AliasSuggestion, AuthUser, Household, HouseholdMember, HistorySummaryResponse, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ShoppingItem, ShoppingList, ItemCategory, HouseholdProduct, HouseholdProductInput } from "./types";
+import { recordClientError } from "./error-log";
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(url, { ...options, headers: { "Content-Type": "application/json", ...options?.headers }, credentials: "include" });
-  const payload = await response.json().catch(() => ({})) as T & { error?: string };
-  if (!response.ok) throw new Error(payload.error ?? "No se pudo completar la solicitud.");
-  return payload;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetch(url, { ...options, signal: options?.signal ?? controller.signal, headers: { "Content-Type": "application/json", ...options?.headers }, credentials: "include" });
+    const payload = await response.json().catch(() => ({})) as T & { error?: string };
+    if (response.status === 401 && url !== "/api/auth") window.dispatchEvent(new Event("auth-expired"));
+    if (!response.ok) throw new Error(payload.error ?? `No se pudo completar la solicitud (${response.status}).`);
+    return payload;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      const timeoutError = new Error("La conexión tardó demasiado. Revisa internet e inténtalo de nuevo.");
+      recordClientError(timeoutError, url);
+      throw timeoutError;
+    }
+    if (error instanceof TypeError) {
+      const networkError = new Error("No se pudo conectar. La app conservará lo que ya estaba cargado.");
+      recordClientError(networkError, url);
+      throw networkError;
+    }
+    recordClientError(error, url);
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
 }
 
 export async function getCurrentUser() {
@@ -53,3 +74,21 @@ export async function setItemStatus(itemId: string, status: PurchaseStatus, chan
 export async function removeItem(itemId: string) { await request("/api/items?itemId=" + encodeURIComponent(itemId), { method: "DELETE" }); }
 export async function completeList(listId: string) { await request("/api/list", { method: "POST", body: JSON.stringify({ action: "complete", listId }) }); }
 export async function reuseList(sourceListId: string) { return (await request<{ list: ShoppingList }>("/api/list", { method: "POST", body: JSON.stringify({ action: "reuse", sourceListId }) })).list; }
+export async function parseAiItems(text: string, existingItems: Array<Pick<ShoppingItem, "name" | "status">>, mode: "parse" | "correct" = "parse") {
+  return request<AiParseResponse>("/api/ai/parse-items", { method: "POST", body: JSON.stringify({ text, mode, existingItems }) });
+}
+export async function getProductAliases(text: string) {
+  return request<{ suggestions: AliasSuggestion[] }>(`/api/ai/aliases?text=${encodeURIComponent(text)}`);
+}
+export async function saveProductAlias(input: { alias: string; canonical_name: string; quantity: string; unit: string; category: ItemCategory }) {
+  return (await request<{ alias: unknown }>("/api/ai/aliases", { method: "POST", body: JSON.stringify(input) })).alias;
+}
+export async function searchHouseholdProducts(query: string, signal?: AbortSignal) {
+  return (await request<{ products: HouseholdProduct[] }>(`/api/products/search?q=${encodeURIComponent(query)}`, { signal })).products;
+}
+export async function learnHouseholdProduct(input: HouseholdProductInput) {
+  return (await request<{ product: HouseholdProduct }>("/api/products/learn", { method: "POST", body: JSON.stringify(input) })).product;
+}
+export async function getHistorySummary(refresh = false) {
+  return request<HistorySummaryResponse>(`/api/ai/history-summary${refresh ? "?refresh=1" : ""}`);
+}

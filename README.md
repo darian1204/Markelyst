@@ -14,6 +14,8 @@ Aplicación mobile-first para llevar el mandado de una sola casa. Está construi
 - Eliminación automática de listas y productos con más de 30 días.
 - Polling ligero cada 5 segundos para reflejar cambios entre dispositivos.
 - Tema claro, oscuro y minimalista; manifest PWA e instrucciones NFC.
+- Captura inteligente opcional de varios productos, autocompletado aprendido por casa, correcciones contextuales y alias compartidos.
+- Resumen manual del historial de los últimos 30 días, con caché de 24 horas.
 
 ## Requisitos
 
@@ -32,6 +34,20 @@ npm run dev
 2. Abre **SQL Editor** y ejecuta completo `supabase/schema.sql`.
 3. Copia la URL y la publishable key desde **Project Settings > API** a `.env.local` y a las variables de entorno de Vercel. También se acepta el nombre antiguo `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
 4. Decide si exigirás confirmación por correo en **Authentication > Providers > Email**. Si está activa, el usuario debe confirmar su correo antes de entrar.
+
+## IA opcional
+
+La IA se ejecuta únicamente en rutas del servidor y nunca recibe contraseñas, tokens ni la base completa. Configura en `.env.local`:
+
+```env
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-5-nano
+AI_FEATURES_ENABLED=true
+```
+
+`gpt-5-nano` está verificado en la documentación oficial de OpenAI y puede cambiarse por otro modelo compatible mediante `OPENAI_MODEL`. Si falta la clave, la IA está desactivada o falla la red, ListaMercado usa el catálogo de la casa y la inferencia local. Los resultados claros se agregan directamente; solo las ambigüedades muestran una revisión compacta.
+
+Si ya ejecutaste `supabase/schema.sql`, ejecuta también `supabase/product-aliases.sql` para agregar o ampliar el catálogo aprendido por casa con RLS. El archivo completo `schema.sql` ya incluye esa estructura para instalaciones nuevas.
 
 Si ya ejecutaste una versión anterior y aparece `function gen_random_bytes(integer) does not exist`, ejecuta `supabase/fix-household-code.sql` una sola vez.
 
@@ -55,17 +71,35 @@ Programa una etiqueta NFC con `https://tu-dominio.com/casa/mandado` usando, por 
 npm run lint
 npm run typecheck
 npm run build
+npm test
+npm run test:critical   # requiere el servidor local activo
+npm run audit:deps      # requiere conexión
 ```
+
+## Mantenimiento y recuperación
+
+Desde **Configuración → Exportar y respaldar** puedes descargar la lista en texto o CSV, copiarla al portapapeles, descargar el historial y crear un respaldo JSON completo.
+
+Checklist manual:
+
+- Desconectar internet: la app debe mostrar el aviso sin conexión y conservar la lista ya cargada.
+- Simular una respuesta lenta: una operación debe fallar en aproximadamente 12 segundos y quedar registrada localmente.
+- Abrir la lista en dos teléfonos: el refresco automático cada 5 segundos debe reflejar cambios remotos.
+- Recargar/cerrar durante una operación: confirmar que la pantalla vuelve a cargar desde el servidor.
+- Expirar la sesión: una respuesta 401 redirige al login.
+- Probar teclado y VoiceOver: todos los iconos tienen etiqueta, los botones principales miden al menos 44 px y los temas conservan foco visible.
 
 ## Estructura relevante
 
 ```text
 app/api/              API de autenticación, casa, listas y productos
+app/api/ai/           Interpretación de productos, alias y resumen de historial
 components/           UI cliente y shell de navegación
 lib/supabase/server.ts Cliente Supabase server-side con cookies
 lib/server/auth.ts    Sesión y usuario actual de Supabase Auth
 lib/data.ts           Operaciones de dominio sobre PostgreSQL
 supabase/schema.sql   Tablas, trigger, RPC, RLS e índices
+supabase/product-aliases.sql  Migración de alias compartidos por casa
 lib/api.ts            Cliente fetch usado por los componentes
 lib/types.ts          Tipos y etiquetas compartidas
 ```

@@ -18,6 +18,72 @@ export type ItemDraft = {
   note: string;
 };
 
+export type AiItem = Omit<ItemDraft, "quantity"> & {
+  quantity: string;
+  confidence: number;
+  catalog_product_id?: string;
+  matched_alias?: string;
+  needs_review?: boolean;
+};
+
+export type ProductAlias = {
+  id: string;
+  household_id: string;
+  alias: string;
+  canonical_name: string;
+  quantity: string;
+  unit: string;
+  category: ItemCategory;
+  created_by: string;
+  created_at: string;
+};
+
+export type AliasSuggestion = Pick<ProductAlias, "alias" | "canonical_name" | "quantity" | "unit" | "category">;
+
+export type HouseholdProduct = {
+  id: string;
+  canonical_name: string;
+  normalized_name: string;
+  default_quantity: string;
+  default_unit: string;
+  default_category: ItemCategory;
+  default_note: string;
+  usage_count: number;
+  last_used_at: string | null;
+  matched_alias?: string;
+};
+
+export type HouseholdProductInput = {
+  alias: string;
+  canonical_name: string;
+  quantity: string;
+  unit: string;
+  category: ItemCategory;
+  note: string;
+};
+
+export type AiParseResponse = {
+  items: AiItem[];
+  needs_review: boolean;
+  used_ai: boolean;
+  message?: string;
+  alias_suggestions?: AliasSuggestion[];
+};
+
+export type HistorySummaryData = {
+  period: "30_days";
+  totalPurchases: number;
+  byCategory: Partial<Record<ItemCategory, number>>;
+  frequentProducts: Array<{ name: string; count: number }>;
+};
+
+export type HistorySummaryResponse = HistorySummaryData & {
+  summary: string;
+  topCategory: ItemCategory | null;
+  generatedAt: string;
+  used_ai: boolean;
+};
+
 export type Profile = {
   id: string;
   display_name: string | null;

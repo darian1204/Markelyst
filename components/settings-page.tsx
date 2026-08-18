@@ -1,11 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, LoaderCircle, Moon, Nfc, Palette, Save, Sparkles, Sun, UserRound } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Download, FileWarning, LoaderCircle, Moon, Nfc, Palette, Save, Sparkles, Sun, UserRound } from "lucide-react";
 import { getHousehold, updateDisplayName, updateHouseholdName } from "@/lib/api";
 import type { Household, HouseholdMember } from "@/lib/types";
 import { useApp, type Theme } from "@/components/app-providers";
 import { HouseholdSetup } from "@/components/household-setup";
+import { BackupActions } from "@/components/backup-actions";
+import { clearErrorLog, readErrorLog } from "@/lib/error-log";
+import { downloadText } from "@/lib/export-utils";
+import { categoryLabels } from "@/lib/types";
 
 const themeOptions: { value: Theme; label: string; description: string; icon: typeof Sun }[] = [
   { value: "light", label: "Claro", description: "Cálido y natural", icon: Sun },
@@ -26,7 +30,8 @@ export function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
-  const { theme, setTheme, toast } = useApp();
+  const { theme, setTheme, toast, shoppingMode, setShoppingMode, categoryOrder, setCategoryOrder } = useApp();
+  const [errorCount, setErrorCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,6 +55,8 @@ export function SettingsPage() {
     })();
     return () => { cancelled = true; };
   }, [toast]);
+
+  useEffect(() => { setErrorCount(readErrorLog().length); }, []);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -140,6 +147,28 @@ export function SettingsPage() {
         <h2 className="font-bold text-app-text">Casa compartida</h2>
         <p className="mt-2 text-sm text-app-text-muted">Código de acceso: <strong className="text-app-primary">{household?.access_code}</strong></p>
         <div className="mt-4 space-y-2">{members.map((member) => <p key={member.id} className="text-sm text-app-text-muted">{member.display_name ?? "Sin nombre"} · {member.role === "owner" ? "propietario" : "miembro"}</p>)}</div>
+      </section>
+
+      <section className="mt-8 border-y border-app-border py-7">
+        <div className="flex items-start gap-3">
+          <Download className="mt-0.5 shrink-0 text-app-primary" />
+          <div><h2 className="font-bold text-app-text">Exportar y respaldar</h2><p className="mt-1 text-sm leading-6 text-app-text-muted">Descarga la lista, copia lo necesario o guarda un respaldo completo antes de cambiar de teléfono.</p></div>
+        </div>
+        <div className="mt-5"><BackupActions /></div>
+      </section>
+
+      <section className="mt-8 border-y border-app-border py-7">
+        <div className="flex items-start gap-3">
+          <Sparkles className="mt-0.5 shrink-0 text-app-primary" />
+          <div><h2 className="font-bold text-app-text">Durante el mandado</h2><p className="mt-1 text-sm leading-6 text-app-text-muted">Ajustes guardados en este dispositivo para comprar con una mano.</p></div>
+        </div>
+        <button type="button" onClick={() => setShoppingMode(!shoppingMode)} aria-pressed={shoppingMode} className={`mt-5 flex min-h-12 w-full items-center justify-between rounded-xl border px-4 py-3 text-left ${shoppingMode ? "border-app-primary bg-app-primary/10" : "border-app-border bg-app-surface"}`}><span><strong className="block text-sm text-app-text">Modo “comprando”</strong><span className="text-xs text-app-text-muted">Texto y controles más grandes; intenta mantener la pantalla activa.</span></span><span className="text-xs font-bold uppercase text-app-primary">{shoppingMode ? "Activo" : "Inactivo"}</span></button>
+        <div className="mt-6"><p className="text-sm font-bold text-app-text">Recorrido del supermercado</p><p className="mt-1 text-xs text-app-text-muted">Las categorías aparecen en este orden en tu lista.</p><div className="mt-3 space-y-2">{categoryOrder.map((category, index) => <div key={category} className="flex items-center justify-between gap-3 rounded-xl border border-app-border bg-app-surface px-3 py-2.5"><span className="text-sm font-semibold text-app-text">{index + 1}. {categoryLabels[category]}</span><span className="flex gap-1"><button type="button" disabled={index === 0} onClick={() => { const next = [...categoryOrder]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; setCategoryOrder(next); }} className="min-h-9 min-w-9 rounded-lg border border-app-border text-app-primary disabled:opacity-30" aria-label={`Mover ${categoryLabels[category]} hacia arriba`}><ArrowUp size={15} className="mx-auto" /></button><button type="button" disabled={index === categoryOrder.length - 1} onClick={() => { const next = [...categoryOrder]; [next[index], next[index + 1]] = [next[index + 1], next[index]]; setCategoryOrder(next); }} className="min-h-9 min-w-9 rounded-lg border border-app-border text-app-primary disabled:opacity-30" aria-label={`Mover ${categoryLabels[category]} hacia abajo`}><ArrowDown size={15} className="mx-auto" /></button></span></div>)}</div></div>
+      </section>
+
+      <section className="mt-8 border-y border-app-border py-7">
+        <div className="flex items-start gap-3"><FileWarning className="mt-0.5 shrink-0 text-app-primary" /><div><h2 className="font-bold text-app-text">Registro local de errores</h2><p className="mt-1 text-sm leading-6 text-app-text-muted">Guarda hasta 40 errores técnicos recientes en este dispositivo. No se suben automáticamente.</p></div></div>
+        <div className="mt-5 flex flex-wrap gap-2"><button type="button" disabled={!errorCount} onClick={() => downloadText("registro-errores-lista-mercado.json", JSON.stringify(readErrorLog(), null, 2), "application/json;charset=utf-8")} className="flex min-h-11 items-center gap-2 rounded-xl border border-app-border px-4 py-2 text-sm font-bold text-app-text disabled:opacity-50"><Download size={16} /> Descargar ({errorCount})</button><button type="button" disabled={!errorCount} onClick={() => { clearErrorLog(); setErrorCount(0); toast("Registro de errores limpiado", "success"); }} className="min-h-11 rounded-xl border border-app-border px-4 py-2 text-sm font-bold text-app-text disabled:opacity-50">Limpiar registro</button></div>
       </section>
 
       <section className="mt-8 border-l-4 border-app-success bg-app-success/10 p-5">
