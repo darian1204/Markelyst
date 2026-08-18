@@ -36,8 +36,8 @@ export function BackupActions({ list, items, compact = false }: { list?: Shoppin
     {!compact && <button type="button" disabled={Boolean(busy)} className={`${buttonClass} sm:col-span-2 border-app-success/60 bg-app-success/10 text-app-primary`} onClick={() => void run("backup", async () => {
       const active = await getActiveList();
       const history = await getHistory();
-      const snapshot: BackupSnapshot = { exported_at: new Date().toISOString(), app: "ListaMercado", active_list: active.list, active_items: active.list ? await getItems(active.list.id, true) : [], completed_lists: history.lists, purchase_history: history.purchases };
-      downloadText("respaldo-lista-mercado.json", JSON.stringify(snapshot, null, 2), "application/json;charset=utf-8");
+      const snapshot: BackupSnapshot = { exported_at: new Date().toISOString(), app: "Markelyst", active_list: active.list, active_items: active.list ? await getItems(active.list.id, true) : [], completed_lists: history.lists, purchase_history: history.purchases };
+      downloadText("respaldo-markelyst.json", JSON.stringify(snapshot, null, 2), "application/json;charset=utf-8");
       toast("Respaldo completo descargado", "success");
     })}><ShieldCheck size={17} /> {busy === "backup" ? <LoaderCircle className="animate-spin" size={17} /> : "Respaldo manual completo"}</button>}
   </div>;

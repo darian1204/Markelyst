@@ -1,4 +1,4 @@
--- Ejecuta esta migración si ya tenías ListaMercado instalada.
+-- Ejecuta esta migración si ya tenías Markelyst instalada.
 create table if not exists public.product_aliases (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,

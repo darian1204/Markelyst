@@ -2,7 +2,7 @@ import type { PurchaseHistoryItem, ShoppingItem, ShoppingList } from "./types";
 
 export type BackupSnapshot = {
   exported_at: string;
-  app: "ListaMercado";
+  app: "Markelyst";
   active_list: ShoppingList | null;
   active_items: ShoppingItem[];
   completed_lists: ShoppingList[];

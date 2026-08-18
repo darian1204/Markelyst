@@ -45,7 +45,7 @@ OPENAI_MODEL=gpt-5-nano
 AI_FEATURES_ENABLED=true
 ```
 
-`gpt-5-nano` está verificado en la documentación oficial de OpenAI y puede cambiarse por otro modelo compatible mediante `OPENAI_MODEL`. Si falta la clave, la IA está desactivada o falla la red, ListaMercado usa el catálogo de la casa y la inferencia local. Los resultados claros se agregan directamente; solo las ambigüedades muestran una revisión compacta.
+`gpt-5-nano` está verificado en la documentación oficial de OpenAI y puede cambiarse por otro modelo compatible mediante `OPENAI_MODEL`. Si falta la clave, la IA está desactivada o falla la red, Markelyst usa el catálogo de la casa y la inferencia local. Los resultados claros se agregan directamente; solo las ambigüedades muestran una revisión compacta.
 
 Si ya ejecutaste `supabase/schema.sql`, ejecuta también `supabase/product-aliases.sql` para agregar o ampliar el catálogo aprendido por casa con RLS. El archivo completo `schema.sql` ya incluye esa estructura para instalaciones nuevas.
 
