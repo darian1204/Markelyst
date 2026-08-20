@@ -1,9 +1,9 @@
-import type { AiParseResponse, AliasSuggestion, AuthUser, Household, HouseholdMember, HistorySummaryResponse, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ShoppingItem, ShoppingList, ItemCategory, HouseholdProduct, HouseholdProductInput } from "./types";
+import type { AiParseResponse, AliasSuggestion, AuthUser, Household, HouseholdMember, HistorySummaryResponse, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ShoppingItem, ShoppingList, ItemCategory, HouseholdProduct, HouseholdProductInput, HouseholdProductPreference, HouseholdProductPreferenceInput, ShoppingEstimate, PriceSnapshot } from "./types";
 import { recordClientError } from "./error-log";
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+async function request<T>(url: string, options?: RequestInit, timeoutMs = 12_000): Promise<T> {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 12_000);
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...options, signal: options?.signal ?? controller.signal, headers: { "Content-Type": "application/json", ...options?.headers }, credentials: "include" });
     const payload = await response.json().catch(() => ({})) as T & { error?: string };
@@ -77,6 +77,9 @@ export async function reuseList(sourceListId: string) { return (await request<{ 
 export async function parseAiItems(text: string, existingItems: Array<Pick<ShoppingItem, "name" | "status">>, mode: "parse" | "correct" = "parse") {
   return request<AiParseResponse>("/api/ai/parse-items", { method: "POST", body: JSON.stringify({ text, mode, existingItems }) });
 }
+export async function getRealtimeTranscriptionToken() {
+  return request<{ clientSecret: string }>("/api/ai/realtime-transcription-token", { method: "POST" });
+}
 export async function getProductAliases(text: string) {
   return request<{ suggestions: AliasSuggestion[] }>(`/api/ai/aliases?text=${encodeURIComponent(text)}`);
 }
@@ -91,4 +94,24 @@ export async function learnHouseholdProduct(input: HouseholdProductInput) {
 }
 export async function getHistorySummary(refresh = false) {
   return request<HistorySummaryResponse>(`/api/ai/history-summary${refresh ? "?refresh=1" : ""}`);
+}
+
+export async function getPricePreferences() {
+  return (await request<{ preferences: HouseholdProductPreference[] }>("/api/household/preferences")).preferences;
+}
+
+export async function savePricePreference(input: HouseholdProductPreferenceInput) {
+  return (await request<{ preference: HouseholdProductPreference }>("/api/household/preferences", { method: "POST", body: JSON.stringify(input) })).preference;
+}
+
+export async function deletePricePreference(id: string) {
+  await request(`/api/household/preferences?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function estimateShoppingList(listId: string, refresh = false) {
+  return request<ShoppingEstimate>("/api/shopping/estimate", { method: "POST", body: JSON.stringify({ listId, refresh }) }, 60_000);
+}
+
+export async function getPriceHistory(product: string, days = 30) {
+  return (await request<{ snapshots: PriceSnapshot[] }>(`/api/shopping/price-history?product=${encodeURIComponent(product)}&days=${days}`)).snapshots;
 }

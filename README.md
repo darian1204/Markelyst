@@ -15,6 +15,7 @@ Markelyst es una aplicación mobile-first para llevar el mandado de una sola cas
 - Polling ligero cada 5 segundos para reflejar cambios entre dispositivos.
 - Tema claro, oscuro y minimalista; manifest PWA e instrucciones NFC.
 - Captura inteligente opcional de varios productos, autocompletado aprendido por casa, correcciones contextuales y alias compartidos.
+- Presupuesto estimado del mandado con precios de Walmart y Alsuper, snapshots históricos y preferencias de productos por casa.
 - Resumen manual del historial de los últimos 30 días, con caché de 24 horas.
 
 ## Requisitos
@@ -51,9 +52,15 @@ Si ya ejecutaste `supabase/schema.sql`, ejecuta también `supabase/product-alias
 
 Si ya ejecutaste una versión anterior y aparece `function gen_random_bytes(integer) does not exist`, ejecuta `supabase/fix-household-code.sql` una sola vez.
 
+## Precios del mandado
+
+Para instalaciones existentes, ejecuta `supabase/shopping-prices.sql` una sola vez en Supabase SQL Editor. En instalaciones nuevas, las tablas ya están incluidas en `supabase/schema.sql`. Después configura `FIRECRAWL_API_KEY` en `.env.local` y en Vercel. Sin esa variable, la app conserva y muestra snapshots guardados, pero no hace búsquedas nuevas.
+
+La estimación muestra mínimo, estimado y máximo por lista, conserva la fuente y fecha de cada precio, y no bloquea el mandado cuando una tienda no devuelve una coincidencia confiable. Las preferencias se administran desde **Configuración → Preferencias de precios**.
+
 ## Retención de datos
 
-La función `cleanup_old_shopping_data()` elimina productos comprados con más de 30 días y listas activas o cerradas con más de 30 días. La aplicación la ejecuta durante las consultas; si necesitas borrado aunque nadie abra la app, puedes programarla con Supabase Cron.
+La función `cleanup_old_shopping_data()` elimina pendientes y omitidos con más de 7 días, productos comprados con más de 30 días y listas activas o cerradas con más de 30 días. La aplicación la ejecuta durante las consultas; si necesitas borrado aunque nadie abra la app, puedes programarla con Supabase Cron usando `supabase/cleanup.sql`.
 
 Al marcar un producto como **Listo**, deja de aparecer en la lista activa y se registra en el historial con la fecha y hora del dispositivo que realizó la compra. La aplicación envía el instante del celular y la interfaz lo muestra en el horario local.
 
@@ -93,6 +100,7 @@ Checklist manual:
 
 ```text
 app/api/              API de autenticación, casa, listas y productos
+app/api/shopping/     Presupuesto e historial de precios
 app/api/ai/           Interpretación de productos, alias y resumen de historial
 components/           UI cliente y shell de navegación
 lib/supabase/server.ts Cliente Supabase server-side con cookies
@@ -100,6 +108,7 @@ lib/server/auth.ts    Sesión y usuario actual de Supabase Auth
 lib/data.ts           Operaciones de dominio sobre PostgreSQL
 supabase/schema.sql   Tablas, trigger, RPC, RLS e índices
 supabase/product-aliases.sql  Migración de alias compartidos por casa
+supabase/shopping-prices.sql  Migración de precios, snapshots y preferencias
 lib/api.ts            Cliente fetch usado por los componentes
 lib/types.ts          Tipos y etiquetas compartidas
 ```

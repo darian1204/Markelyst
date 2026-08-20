@@ -3,13 +3,14 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { ClipboardList, History, LogOut, Moon, MoreVertical, RefreshCw, Settings, Sparkles, Sun, X } from "lucide-react";
+import { Calculator, ClipboardList, History, LogOut, Moon, MoreVertical, RefreshCw, Settings, Sparkles, Sun, X } from "lucide-react";
 import { useState } from "react";
 import { signOut as signOutApi } from "@/lib/api";
 import { useApp } from "@/components/app-providers";
 
 const links = [
   { href: "/casa/mandado", label: "Mi mandado", icon: ClipboardList },
+  { href: "/casa/presupuesto", label: "Presupuesto", icon: Calculator },
   { href: "/casa/historial", label: "Historial", icon: History },
   { href: "/casa/configuracion", label: "Configuración", icon: Settings },
 ];
@@ -68,8 +69,9 @@ export function AppShell({ children, homeName }: { children: React.ReactNode; ho
         )}
       </header>
       <main className={`animate-page-enter mx-auto min-h-[calc(100dvh-5.5rem)] max-w-6xl px-5 pb-28 md:min-h-0 md:px-10 ${pathname === "/casa/mandado" ? "py-3 md:py-12 md:pb-16" : "py-10 md:py-16 md:pb-16"}`}>{children}</main>
-      <nav className="fixed bottom-0 left-0 right-0 z-20 grid grid-cols-2 items-end border-t border-app-border bg-app-bg/95 px-6 pb-[max(0.55rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur md:hidden" aria-label="Navegación inferior">
+      <nav className="fixed bottom-0 left-0 right-0 z-20 grid grid-cols-3 items-end border-t border-app-border bg-app-bg/95 px-4 pb-[max(0.55rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur md:hidden" aria-label="Navegación inferior">
         <Link href="/casa/mandado" className={`flex flex-col items-center gap-1 py-2 text-[11px] font-semibold transition-transform active:scale-90 ${pathname === "/casa/mandado" ? "text-app-accent" : "text-app-text-muted"}`}><ClipboardList size={19} className={pathname === "/casa/mandado" ? "animate-nav-pop" : ""} />Lista</Link>
+        <Link href="/casa/presupuesto" className={`flex flex-col items-center gap-1 py-2 text-[11px] font-semibold transition-transform active:scale-90 ${pathname === "/casa/presupuesto" ? "text-app-accent" : "text-app-text-muted"}`}><Calculator size={19} className={pathname === "/casa/presupuesto" ? "animate-nav-pop" : ""} />Presupuesto</Link>
         <Link href="/casa/historial" className={`flex flex-col items-center gap-1 py-2 text-[11px] font-semibold transition-transform active:scale-90 ${pathname === "/casa/historial" ? "text-app-accent" : "text-app-text-muted"}`}><History size={19} className={pathname === "/casa/historial" ? "animate-nav-pop" : ""} />Historial</Link>
       </nav>
     </div>

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, ShoppingItem, ShoppingList, ItemDraft, AliasSuggestion, HistorySummaryData, ItemCategory, ProductAlias, HouseholdProduct, HouseholdProductInput } from "@/lib/types";
+import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, ShoppingItem, ShoppingList, ItemDraft, AliasSuggestion, HistorySummaryData, ItemCategory, ProductAlias, HouseholdProduct, HouseholdProductInput, HouseholdProductPreference, HouseholdProductPreferenceInput, PriceSnapshot, PriceSnapshotInput, ShoppingEstimate, ShoppingEstimateItem, ShoppingEstimateItemInput } from "@/lib/types";
 import { combineProductNotes, normalizeProductName } from "@/lib/product-utils";
 
 export type { ItemDraft } from "@/lib/types";
@@ -9,6 +9,10 @@ export type { ItemDraft } from "@/lib/types";
 const listColumns = "id, household_id, title, status, note, created_by, completed_by, created_at, updated_at, completed_at";
 const itemColumns = "id, shopping_list_id, name, quantity, unit, category, note, status, is_purchased, added_by, purchased_by, created_at, updated_at, purchased_at";
 const productAliasColumns = "id, household_id, alias, canonical_name, normalized_name, quantity, unit, category, default_note, usage_count, last_used_at, updated_at, created_by, created_at";
+const preferenceColumns = "id, household_id, normalized_name, canonical_name, preferred_brand, preferred_retailer, preferred_package_quantity, preferred_package_unit, excluded_brands, created_by, updated_at";
+const snapshotColumns = "id, household_id, normalized_product_name, retailer, source_url, title, brand, package_quantity, package_unit, price, promo_price, availability, captured_at, confidence";
+const estimateColumns = "id, shopping_list_id, status, minimum_total, estimated_total, maximum_total, priced_items, total_items, currency, created_at, expires_at";
+const estimateItemColumns = "id, estimate_id, shopping_item_id, retailer, matched_title, source_url, unit_price, line_total, price_per_base_unit, captured_at, confidence, status, history_average_30d, history_min_30d";
 
 type SupabaseClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
@@ -385,4 +389,83 @@ export async function getHistorySummaryData(householdId: string, refresh = false
   };
   historySummaryCache.set(householdId, { expiresAt: Date.now() + HISTORY_SUMMARY_CACHE_MS, data: summary });
   return summary;
+}
+
+export async function getHouseholdProductPreferences(householdId: string): Promise<HouseholdProductPreference[]> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("household_product_preferences").select(preferenceColumns).eq("household_id", householdId).order("canonical_name");
+  if (error) throw error;
+  return (data ?? []) as HouseholdProductPreference[];
+}
+
+export async function upsertHouseholdProductPreference(householdId: string, userId: string, input: HouseholdProductPreferenceInput): Promise<HouseholdProductPreference> {
+  const supabase = await createSupabaseServerClient();
+  const normalizedName = normalizeProductName(input.canonical_name);
+  const { data, error } = await supabase.from("household_product_preferences").upsert({
+    household_id: householdId,
+    normalized_name: normalizedName,
+    canonical_name: input.canonical_name.trim(),
+    preferred_brand: input.preferred_brand.trim() || null,
+    preferred_retailer: input.preferred_retailer || null,
+    preferred_package_quantity: input.preferred_package_quantity,
+    preferred_package_unit: input.preferred_package_unit.trim() || null,
+    excluded_brands: input.excluded_brands.map((brand) => brand.trim()).filter(Boolean).slice(0, 8),
+    created_by: userId,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: "household_id,normalized_name" }).select(preferenceColumns).single();
+  if (error) throw error;
+  return data as HouseholdProductPreference;
+}
+
+export async function deleteHouseholdProductPreference(householdId: string, preferenceId: string) {
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.from("household_product_preferences").delete().eq("id", preferenceId).eq("household_id", householdId);
+  if (error) throw error;
+}
+
+export async function savePriceSnapshots(householdId: string, snapshots: PriceSnapshotInput[]): Promise<PriceSnapshot[]> {
+  if (!snapshots.length) return [];
+  const supabase = await createSupabaseServerClient();
+  const rows = snapshots.map((snapshot) => ({ ...snapshot, household_id: householdId, captured_at: snapshot.captured_at ?? new Date().toISOString() }));
+  const { data, error } = await supabase.from("shopping_price_snapshots").insert(rows).select(snapshotColumns);
+  if (error) throw error;
+  return (data ?? []) as PriceSnapshot[];
+}
+
+export async function getRecentPriceSnapshots(householdId: string, normalizedNames: string[], days = 30): Promise<PriceSnapshot[]> {
+  const names = [...new Set(normalizedNames.filter(Boolean))];
+  if (!names.length) return [];
+  const supabase = await createSupabaseServerClient();
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabase.from("shopping_price_snapshots").select(snapshotColumns).eq("household_id", householdId).in("normalized_product_name", names).gte("captured_at", since).order("captured_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as PriceSnapshot[];
+}
+
+export async function createShoppingEstimate(householdId: string, listId: string, estimate: Omit<ShoppingEstimate, "id" | "shopping_list_id" | "items" | "created_at" | "expires_at" | "message"> & { expires_at: string }, items: ShoppingEstimateItemInput[]): Promise<ShoppingEstimate> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("shopping_estimates").insert({ household_id: householdId, shopping_list_id: listId, status: estimate.status, minimum_total: estimate.minimum_total, estimated_total: estimate.estimated_total, maximum_total: estimate.maximum_total, priced_items: estimate.priced_items, total_items: estimate.total_items, currency: estimate.currency, expires_at: estimate.expires_at }).select(estimateColumns).single();
+  if (error) throw error;
+  if (items.length) {
+    const { error: itemsError } = await supabase.from("shopping_estimate_items").insert(items.map((item) => ({ ...item, estimate_id: data.id })));
+    if (itemsError) throw itemsError;
+  }
+  return getShoppingEstimate(householdId, data.id);
+}
+
+export async function getShoppingEstimate(householdId: string, estimateId: string): Promise<ShoppingEstimate> {
+  const supabase = await createSupabaseServerClient();
+  const { data: estimate, error } = await supabase.from("shopping_estimates").select(estimateColumns).eq("id", estimateId).eq("household_id", householdId).single();
+  if (error) throw error;
+  const { data: itemRows, error: itemsError } = await supabase.from("shopping_estimate_items").select(`${estimateItemColumns}, shopping_items(id, name, quantity, unit, category)`).eq("estimate_id", estimateId).order("id", { ascending: true });
+  if (itemsError) throw itemsError;
+  const items = (itemRows ?? []).map((row) => {
+    const relation = (row as { shopping_items?: ShoppingEstimateItem["shopping_item"] | ShoppingEstimateItem["shopping_item"][] }).shopping_items;
+    return { ...row, shopping_item: Array.isArray(relation) ? relation[0] : relation } as ShoppingEstimateItem;
+  });
+  return { ...(estimate as ShoppingEstimate), items };
+}
+
+export async function getShoppingPriceHistory(householdId: string, normalizedName: string, days = 30): Promise<PriceSnapshot[]> {
+  return getRecentPriceSnapshots(householdId, [normalizedName], days);
 }
