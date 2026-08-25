@@ -1,4 +1,4 @@
-import type { AiParseResponse, AliasSuggestion, AuthUser, Household, HouseholdMember, HistorySummaryResponse, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ShoppingItem, ShoppingList, ItemCategory, HouseholdProduct, HouseholdProductInput, HouseholdProductPreference, HouseholdProductPreferenceInput, ShoppingEstimate, PriceSnapshot } from "./types";
+import type { AiParseResponse, AliasSuggestion, AuthUser, Household, HouseholdMember, HistoryCleanupResponse, HistorySummaryResponse, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ReplenishmentResponse, ShoppingItem, ShoppingList, ItemCategory, HouseholdProduct, HouseholdProductInput, HouseholdProductPreference, HouseholdProductPreferenceInput, ShoppingEstimate, PriceSnapshot } from "./types";
 import { recordClientError } from "./error-log";
 
 async function request<T>(url: string, options?: RequestInit, timeoutMs = 12_000): Promise<T> {
@@ -43,15 +43,23 @@ export async function signUp(email: string, password: string) {
 export async function signOut() { await request("/api/auth", { method: "DELETE" }); }
 
 export async function getHousehold() {
-  return request<{ user: AuthUser; household: Household | null; members: HouseholdMember[] }>("/api/household");
+  return request<{ user: AuthUser; household: Household | null; households: Household[]; members: HouseholdMember[] }>("/api/household");
 }
 
-export async function createHousehold() {
-  return request<{ household: Household }>("/api/household", { method: "POST", body: JSON.stringify({ action: "create" }) });
+export async function createHousehold(name = "Mi casa") {
+  return request<{ household: Household }>("/api/household", { method: "POST", body: JSON.stringify({ action: "create", name }) });
 }
 
 export async function joinHousehold(accessCode: string) {
   return request<{ household: Household }>("/api/household", { method: "POST", body: JSON.stringify({ action: "join", accessCode }) });
+}
+
+export async function switchHousehold(householdId: string) {
+  return request<{ household: Household }>("/api/household", { method: "PATCH", body: JSON.stringify({ action: "switch", householdId }) });
+}
+
+export async function regenerateHouseholdToken() {
+  return (await request<{ household: Household }>("/api/household", { method: "POST", body: JSON.stringify({ action: "regenerate-token" }) })).household;
 }
 
 export async function updateHouseholdName(name: string) {
@@ -75,7 +83,7 @@ export async function removeItem(itemId: string) { await request("/api/items?ite
 export async function completeList(listId: string) { await request("/api/list", { method: "POST", body: JSON.stringify({ action: "complete", listId }) }); }
 export async function reuseList(sourceListId: string) { return (await request<{ list: ShoppingList }>("/api/list", { method: "POST", body: JSON.stringify({ action: "reuse", sourceListId }) })).list; }
 export async function parseAiItems(text: string, existingItems: Array<Pick<ShoppingItem, "name" | "status">>, mode: "parse" | "correct" = "parse") {
-  return request<AiParseResponse>("/api/ai/parse-items", { method: "POST", body: JSON.stringify({ text, mode, existingItems }) });
+  return request<AiParseResponse>("/api/ai/parse-items", { method: "POST", body: JSON.stringify({ text, mode, existingItems }) }, 20_000);
 }
 export async function getRealtimeTranscriptionToken() {
   return request<{ clientSecret: string }>("/api/ai/realtime-transcription-token", { method: "POST" });
@@ -94,6 +102,18 @@ export async function learnHouseholdProduct(input: HouseholdProductInput) {
 }
 export async function getHistorySummary(refresh = false) {
   return request<HistorySummaryResponse>(`/api/ai/history-summary${refresh ? "?refresh=1" : ""}`);
+}
+
+export async function getReplenishmentSuggestions(listId: string) {
+  return request<ReplenishmentResponse>("/api/shopping/replenishment", { method: "POST", body: JSON.stringify({ action: "suggest", listId }) }, 20_000);
+}
+
+export async function updateReplenishmentPreference(action: "disable" | "snooze" | "interval", canonicalName: string, intervalDays?: number) {
+  return request("/api/shopping/replenishment", { method: "POST", body: JSON.stringify({ action, canonicalName, intervalDays }) });
+}
+
+export async function getHistoryCleanupSuggestions() {
+  return request<HistoryCleanupResponse>("/api/ai/history-cleanup", { method: "POST" }, 25_000);
 }
 
 export async function getPricePreferences() {

@@ -3,7 +3,7 @@ import { createShoppingEstimate, getHousehold, getHouseholdProductPreferences, g
 import { getSessionUser } from "@/lib/server/auth";
 import { calculateLineTotal, isPriceSearchEnabled, retailers, searchRetailerPrices, type PriceOffer } from "@/lib/server/prices";
 import { normalizeProductName } from "@/lib/product-utils";
-import type { PriceSnapshot, PriceSnapshotInput, ShoppingItem } from "@/lib/types";
+import type { PriceRetailer, PriceSnapshot, PriceSnapshotInput, ShoppingBudgetScenario, ShoppingItem } from "@/lib/types";
 
 export const runtime = "nodejs";
 
@@ -49,12 +49,23 @@ function historyStats(item: ShoppingItem, snapshots: PriceSnapshot[]) {
   return { average: totals.length ? Number((totals.reduce((sum, value) => sum + value, 0) / totals.length).toFixed(2)) : null, minimum: totals.length ? Math.min(...totals) : null };
 }
 
+function buildScenario(id: ShoppingBudgetScenario["id"], label: string, description: string, items: ShoppingItem[], candidatesByItem: Map<string, Candidate[]>, retailer?: PriceRetailer): ShoppingBudgetScenario | null {
+  const selected = items.flatMap((item) => {
+    const candidates = (candidatesByItem.get(item.id) ?? []).filter((candidate) => !retailer || candidate.offer.retailer === retailer);
+    const cheapest = [...candidates].sort((a, b) => a.lineTotal - b.lineTotal)[0];
+    return cheapest ? [cheapest] : [];
+  });
+  if (!selected.length) return null;
+  return { id, label, description, total: Number(selected.reduce((sum, entry) => sum + entry.lineTotal, 0).toFixed(2)), priced_items: selected.length, total_items: items.length };
+}
+
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Sesión no disponible." }, { status: 401 });
   try {
     const body = await request.json() as { listId?: unknown; refresh?: unknown };
     const listId = typeof body.listId === "string" ? body.listId : "";
+    const refresh = body.refresh === true;
     if (!listId) return NextResponse.json({ error: "Lista no especificada." }, { status: 400 });
     const household = await getHousehold(user.id);
     if (!household || await getListHouseholdId(listId) !== household.id) return NextResponse.json({ error: "Lista no disponible." }, { status: 403 });
@@ -72,7 +83,9 @@ export async function POST(request: Request) {
 
     const jobs = items.flatMap((item) => retailers.map((retailer) => ({ item, retailer })));
     const searched = isPriceSearchEnabled()
-      ? await withConcurrency(jobs, 5, async ({ item, retailer }) => {
+      ? await withConcurrency(jobs, 8, async ({ item, retailer }) => {
+        const cachedForRetailer = (historyByName.get(normalizeProductName(item.name)) ?? []).some((snapshot) => snapshot.retailer === retailer.id);
+        if (!refresh && cachedForRetailer) return [] as PriceOffer[];
         const preference = preferenceMap.get(normalizeProductName(item.name));
         try { return await searchRetailerPrices(item, retailer, preference); }
         catch (error) { console.warn("price.search skipped", retailer.id, error instanceof Error ? error.name : "unknown"); return [] as PriceOffer[]; }
@@ -99,6 +112,7 @@ export async function POST(request: Request) {
     }
 
     const itemRanges = new Map<string, { minimum: number; maximum: number }>();
+    const candidatesByItem = new Map<string, Candidate[]>();
     const estimateItems = items.map((item) => {
       const preference = preferenceMap.get(normalizeProductName(item.name));
       const retailerOrder = preference?.preferred_retailer ? [preference.preferred_retailer, ...retailers.map((entry) => entry.id).filter((id) => id !== preference.preferred_retailer)] : retailers.map((entry) => entry.id);
@@ -107,11 +121,12 @@ export async function POST(request: Request) {
         return searched[jobIndex] ?? [];
       });
       const cachedOffers = (historyByName.get(normalizeProductName(item.name)) ?? []).map(snapshotToOffer);
-      const sourceOffers = offers.length ? offers : cachedOffers;
+      const sourceOffers = [...offers, ...cachedOffers].filter((offer, index, all) => all.findIndex((candidate) => candidate.source_url === offer.source_url) === index);
       const candidates: Candidate[] = sourceOffers.flatMap((offer) => {
         const calculation = calculateLineTotal(item, offer);
         return calculation ? [{ offer, ...calculation }] : [];
       });
+      candidatesByItem.set(item.id, candidates);
       if (!candidates.length) return {
         shopping_item_id: item.id,
         retailer: null,
@@ -154,7 +169,19 @@ export async function POST(request: Request) {
     const status = totals.length === items.length ? "ready" : totals.length ? "partial" : "unavailable";
     const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
     const estimate = await createShoppingEstimate(household.id, listId, { status, minimum_total: minimumTotal, estimated_total: estimatedTotal, maximum_total: maximumTotal, priced_items: totals.length, total_items: items.length, currency: "MXN", expires_at: expiresAt }, estimateItems);
-    return NextResponse.json({ ...estimate, message: isPriceSearchEnabled() ? undefined : "Configura FIRECRAWL_API_KEY para buscar precios nuevos. Mostramos únicamente precios guardados." });
+    const scenarios = [
+      buildScenario("cheapest_split", "Menor costo", "Combina el mejor precio encontrado por producto.", items, candidatesByItem),
+      buildScenario("walmart", "Solo Walmart", "Evita una parada extra; puede quedar parcial.", items, candidatesByItem, "walmart"),
+      buildScenario("alsuper", "Solo Alsuper", "Evita una parada extra; puede quedar parcial.", items, candidatesByItem, "alsuper"),
+    ].filter((scenario): scenario is ShoppingBudgetScenario => Boolean(scenario));
+    const message = !isPriceSearchEnabled()
+      ? "No hay búsqueda de precios nuevos configurada; mostramos únicamente referencias guardadas."
+      : !freshOfferRows.length && history.length
+        ? "La actualización no encontró precios nuevos; usamos referencias guardadas de los últimos 30 días."
+        : !freshOfferRows.length
+          ? "No encontramos referencias confiables esta vez. Puedes reintentar sin perder tu lista."
+          : undefined;
+    return NextResponse.json({ ...estimate, scenarios, message });
   } catch (error) {
     console.warn("price.estimate failed", error instanceof Error ? error.name : "unknown");
     return NextResponse.json({ error: "No se pudo calcular el presupuesto. La lista sigue disponible." }, { status: 500 });

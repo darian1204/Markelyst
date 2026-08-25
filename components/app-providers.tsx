@@ -97,7 +97,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   return <AppContext.Provider value={{ theme, setTheme: applyTheme, toggleTheme, toast, online, shoppingMode, setShoppingMode, categoryOrder, setCategoryOrder }}>
     {children}
-    {!online && <div role="status" className="fixed inset-x-4 top-4 z-40 rounded-xl border border-app-accent/30 bg-app-accent px-4 py-3 text-center text-sm font-semibold text-app-on-strong shadow-lg">Sin conexión. Puedes seguir viendo la lista; los cambios se reintentarán cuando vuelva internet.</div>}
+    {!online && <div role="status" className="fixed inset-x-4 top-4 z-40 rounded-xl border border-app-accent/30 bg-app-accent px-4 py-3 text-center text-sm font-semibold text-app-on-strong shadow-lg">Sin conexión. Puedes consultar lo que ya está cargado; vuelve a conectarte antes de hacer cambios.</div>}
     <div className="fixed right-4 top-4 z-50 flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2" aria-live="polite">
       {toasts.map((entry) => <div key={entry.id} className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-semibold shadow-lg ${entry.tone === "error" ? "border-app-accent/30 bg-app-accent text-app-on-strong" : entry.tone === "success" ? "border-app-success/30 bg-app-success text-app-on-strong" : "border-app-border bg-app-surface text-app-text"}`}>
         {entry.tone === "success" && <CheckCircle2 size={18} />}

@@ -122,6 +122,19 @@ create table if not exists public.household_product_preferences (
   unique (household_id, normalized_name)
 );
 
+create table if not exists public.household_replenishment_preferences (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  normalized_name text not null,
+  canonical_name text not null,
+  enabled boolean not null default true,
+  preferred_interval_days integer check (preferred_interval_days is null or preferred_interval_days between 2 and 365),
+  snoozed_until timestamptz,
+  created_by uuid not null references public.profiles(id) on delete cascade,
+  updated_at timestamptz not null default now(),
+  unique (household_id, normalized_name)
+);
+
 create table if not exists public.shopping_price_snapshots (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
@@ -174,6 +187,8 @@ create table if not exists public.shopping_estimate_items (
 
 create index if not exists household_product_preferences_lookup
   on public.household_product_preferences(household_id, normalized_name);
+create index if not exists household_replenishment_preferences_lookup
+  on public.household_replenishment_preferences(household_id, normalized_name);
 create index if not exists shopping_price_snapshots_lookup
   on public.shopping_price_snapshots(household_id, normalized_product_name, captured_at desc);
 create index if not exists shopping_estimates_list_created
@@ -265,8 +280,8 @@ as $$
   );
 $$;
 
--- Solo puede existir una casa principal. La operación es atómica.
-create or replace function public.create_main_household()
+-- Cada usuario puede crear o unirse a varias casas. La operación es atómica.
+create or replace function public.create_household(p_name text default 'Mi casa')
 returns public.households
 language plpgsql security definer set search_path = public
 as $$
@@ -275,17 +290,16 @@ declare
   generated_code text;
 begin
   if auth.uid() is null then raise exception 'Sesión no disponible.'; end if;
-  if exists (select 1 from public.households) then raise exception 'La casa ya existe.'; end if;
 
   loop
     -- gen_random_bytes(integer) no está disponible en todos los proyectos de Supabase.
     -- gen_random_uuid() sí es compatible y produce un código suficientemente único aquí.
-    generated_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8));
+    generated_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
     exit when not exists (select 1 from public.households where access_code = generated_code);
   end loop;
 
   insert into public.households (name, access_code, owner_id)
-  values ('Mi casa', generated_code, auth.uid())
+  values (coalesce(nullif(trim(p_name), ''), 'Mi casa'), generated_code, auth.uid())
   returning * into result;
 
   insert into public.household_members (household_id, user_id, role)
@@ -293,6 +307,37 @@ begin
   return result;
 end;
 $$;
+
+grant execute on function public.create_household(text) to authenticated;
+
+-- Compatibilidad con clientes antiguos: ahora también crea casas adicionales.
+create or replace function public.create_main_household()
+returns public.households
+language sql security definer set search_path = public
+as $$ select public.create_household('Mi casa'); $$;
+
+grant execute on function public.create_main_household() to authenticated;
+
+create or replace function public.regenerate_household_access_code(p_household_id uuid)
+returns public.households
+language plpgsql security definer set search_path = public
+as $$
+declare
+  result public.households;
+  generated_code text;
+begin
+  if auth.uid() is null then raise exception 'Sesión no disponible.'; end if;
+  if not public.is_household_member(p_household_id) then raise exception 'Casa no disponible.'; end if;
+  loop
+    generated_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
+    exit when not exists (select 1 from public.households where access_code = generated_code);
+  end loop;
+  update public.households set access_code = generated_code where id = p_household_id returning * into result;
+  return result;
+end;
+$$;
+
+grant execute on function public.regenerate_household_access_code(uuid) to authenticated;
 
 create or replace function public.join_household_by_code(p_access_code text)
 returns public.households
@@ -341,6 +386,7 @@ alter table public.shopping_lists enable row level security;
 alter table public.shopping_items enable row level security;
 alter table public.product_aliases enable row level security;
 alter table public.household_product_preferences enable row level security;
+alter table public.household_replenishment_preferences enable row level security;
 alter table public.shopping_price_snapshots enable row level security;
 alter table public.shopping_estimates enable row level security;
 alter table public.shopping_estimate_items enable row level security;
@@ -357,7 +403,7 @@ create policy households_select on public.households for select to authenticated
   using (public.is_household_member(id));
 drop policy if exists households_update on public.households;
 create policy households_update on public.households for update to authenticated
-  using (public.is_household_owner(id)) with check (public.is_household_owner(id));
+  using (public.is_household_member(id)) with check (public.is_household_member(id));
 
 drop policy if exists household_members_select on public.household_members;
 create policy household_members_select on public.household_members for select to authenticated
@@ -412,6 +458,16 @@ drop policy if exists household_product_preferences_delete on public.household_p
 create policy household_product_preferences_delete on public.household_product_preferences for delete to authenticated
   using (public.is_household_member(household_id));
 
+drop policy if exists household_replenishment_preferences_select on public.household_replenishment_preferences;
+create policy household_replenishment_preferences_select on public.household_replenishment_preferences for select to authenticated
+  using (public.is_household_member(household_id));
+drop policy if exists household_replenishment_preferences_insert on public.household_replenishment_preferences;
+create policy household_replenishment_preferences_insert on public.household_replenishment_preferences for insert to authenticated
+  with check (created_by = (select auth.uid()) and public.is_household_member(household_id));
+drop policy if exists household_replenishment_preferences_update on public.household_replenishment_preferences;
+create policy household_replenishment_preferences_update on public.household_replenishment_preferences for update to authenticated
+  using (public.is_household_member(household_id)) with check (public.is_household_member(household_id));
+
 drop policy if exists shopping_price_snapshots_select on public.shopping_price_snapshots;
 create policy shopping_price_snapshots_select on public.shopping_price_snapshots for select to authenticated
   using (public.is_household_member(household_id));
@@ -440,11 +496,14 @@ grant select, insert, update on public.shopping_lists to authenticated;
 grant select, insert, update, delete on public.shopping_items to authenticated;
 grant select, insert, update, delete on public.product_aliases to authenticated;
 grant select, insert, update, delete on public.household_product_preferences to authenticated;
+grant select, insert, update on public.household_replenishment_preferences to authenticated;
 grant select, insert on public.shopping_price_snapshots to authenticated;
 grant select, insert on public.shopping_estimates to authenticated;
 grant select, insert on public.shopping_estimate_items to authenticated;
 grant execute on function public.create_main_household() to authenticated;
 grant execute on function public.join_household_by_code(text) to authenticated;
+grant execute on function public.create_household(text) to authenticated;
+grant execute on function public.regenerate_household_access_code(uuid) to authenticated;
 grant execute on function public.cleanup_old_shopping_data() to authenticated;
 
 -- Si ya existían usuarios antes de crear el trigger, sincroniza sus perfiles.

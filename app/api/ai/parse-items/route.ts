@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { findProductAliases, getHousehold, searchHouseholdProducts } from "@/lib/data";
+import { findProductAliases, getHousehold, getReplenishmentPreferences, listPurchaseHistory, searchHouseholdProducts } from "@/lib/data";
 import { getSessionUser } from "@/lib/server/auth";
 import { parseItemsWithAi, isAiEnabled } from "@/lib/server/openai";
 import { cleanCapturedProductName, combineProductNotes, estimateProductConfidence, extractExplicitProductDetails, extractVariantNote, inferProductDetails, normalizeProductName, parseLocalProducts, shouldUseAiForProductText, splitProductText } from "@/lib/product-utils";
 import type { AiItem, AliasSuggestion, HouseholdProduct, ItemDraft } from "@/lib/types";
+import { buildPreviousPurchaseDrafts, buildReplenishmentSuggestions, classifyRoutineReplenishmentRequest } from "@/lib/replenishment";
 
 export const runtime = "nodejs";
 
@@ -53,6 +54,18 @@ export async function POST(request: Request) {
       ? body.existingItems.slice(0, 100).flatMap((entry) => typeof entry === "object" && entry && typeof (entry as { name?: unknown }).name === "string" && (entry as { status?: unknown }).status !== "purchased" ? [(entry as { name: string }).name.slice(0, 120)] : [])
       : [];
     const household = await getHousehold(user.id);
+    const routineIntent = classifyRoutineReplenishmentRequest(text);
+    if (household && routineIntent) {
+      const activeItems = Array.isArray(body.existingItems) ? body.existingItems.flatMap((entry) => typeof entry === "object" && entry && typeof (entry as { name?: unknown }).name === "string" ? [{ name: (entry as { name: string }).name, status: (entry as { status?: unknown }).status === "purchased" ? "purchased" as const : "pending" as const }] : []) : [];
+      const purchases = await listPurchaseHistory(household.id);
+      if (routineIntent === "previous") {
+        const previous = buildPreviousPurchaseDrafts(purchases, activeItems).map((draft) => ({ ...draft, quantity: draft.quantity ?? "1", confidence: 0.95, needs_review: true } satisfies AiItem));
+        return NextResponse.json({ items: previous, needs_review: true, used_ai: false, message: previous.length ? "Encontré lo que compraron en la ocasión más reciente. Revísalo antes de agregar." : "No encontré productos de la compra anterior que falten en la lista actual.", alias_suggestions: [] } satisfies { items: AiItem[]; needs_review: boolean; used_ai: boolean; message: string; alias_suggestions: AliasSuggestion[] });
+      }
+      const preferences = await getReplenishmentPreferences(household.id);
+      const routine = buildReplenishmentSuggestions(purchases, activeItems, preferences).map((suggestion) => ({ ...suggestion, quantity: suggestion.quantity ?? "1", confidence: suggestion.confidence === "high" ? 0.95 : 0.82, needs_review: true } satisfies AiItem));
+      return NextResponse.json({ items: routine, needs_review: true, used_ai: false, message: routine.length ? "Preparé un borrador usando compras reales de tu casa. Revísalo antes de agregar." : "Todavía no hay suficiente historial para saber qué es “lo de siempre” sin adivinar.", alias_suggestions: [] } satisfies { items: AiItem[]; needs_review: boolean; used_ai: boolean; message: string; alias_suggestions: AliasSuggestion[] });
+    }
     const catalogByEntry = await Promise.all(sourceEntries.map(async (entry) => {
       if (!household) return null;
       try { return (await searchHouseholdProducts(household.id, cleanCapturedProductName(entry))).at(0) ?? null; }

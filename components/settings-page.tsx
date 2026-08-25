@@ -24,7 +24,6 @@ export function SettingsPage() {
   const [email, setEmail] = useState("");
   const [household, setHousehold] = useState<Household | null>(null);
   const [members, setMembers] = useState<HouseholdMember[]>([]);
-  const [userId, setUserId] = useState("");
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -39,7 +38,6 @@ export function SettingsPage() {
     void (async () => {
       try {
         const { user, household: nextHousehold, members: nextMembers } = await getHousehold();
-        setUserId(user.id);
         setEmail(user.email ?? "");
         setDisplayName(user.display_name ?? "");
         if (!nextHousehold) { setSetupRequired(true); return; }
@@ -120,9 +118,9 @@ export function SettingsPage() {
           Correo de la cuenta
           <input value={email} readOnly className="mt-2 w-full rounded-xl border border-app-border bg-app-surface-muted px-4 py-3 font-normal text-app-text-muted outline-none" />
         </label>
-        <button disabled={saving || household?.owner_id !== userId || name.trim().length === 0 || name.trim().length > 60} className="mt-7 flex items-center gap-2 rounded-xl bg-app-accent px-5 py-3 font-bold text-app-on-strong disabled:opacity-60">
+        <button disabled={saving || !household || name.trim().length === 0 || name.trim().length > 60} className="mt-7 flex items-center gap-2 rounded-xl bg-app-accent px-5 py-3 font-bold text-app-on-strong disabled:opacity-60">
           {saving ? <LoaderCircle className="animate-spin" size={18} /> : saved ? <Check size={18} /> : <Save size={18} />}
-          {household?.owner_id !== userId ? "Solo el propietario puede editar" : saved ? "Guardado" : "Guardar cambios"}
+          {saved ? "Guardado" : "Guardar cambios"}
         </button>
       </form>
 
@@ -148,8 +146,8 @@ export function SettingsPage() {
 
       <section className="mt-8 border-y border-app-border py-7">
         <h2 className="font-bold text-app-text">Casa compartida</h2>
-        <p className="mt-2 text-sm text-app-text-muted">Código de acceso: <strong className="text-app-primary">{household?.access_code}</strong></p>
-        <div className="mt-4 space-y-2">{members.map((member) => <p key={member.id} className="text-sm text-app-text-muted">{member.display_name ?? "Sin nombre"} · {member.role === "owner" ? "propietario" : "miembro"}</p>)}</div>
+        <p className="mt-2 text-sm text-app-text-muted">Token privado: <strong className="text-app-primary">{household?.access_code}</strong></p>
+        <div className="mt-4 space-y-2">{members.map((member) => <p key={member.id} className="text-sm text-app-text-muted">{member.display_name ?? "Sin nombre"}</p>)}</div>
       </section>
 
       <section className="mt-8 border-y border-app-border py-7">

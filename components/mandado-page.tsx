@@ -11,12 +11,12 @@ import { useApp } from "@/components/app-providers";
 import { AiItemsPreview } from "@/components/ai-items-preview";
 import { HouseholdSetup } from "@/components/household-setup";
 import { VoiceRecorderButton } from "@/components/voice-recorder-button";
+import { ReplenishmentPlanner } from "@/components/replenishment-planner";
 
 const defaultFrequentProducts = ["Leche", "Tortillas", "Huevo", "Agua", "Papel de baño"];
-const frequentProductsKey = "la-lista-frequent-products";
 
 export function MandadoPage() {
-  const { toast, categoryOrder, shoppingMode, setShoppingMode } = useApp();
+  const { toast, categoryOrder, shoppingMode, setShoppingMode, online } = useApp();
   const [userId, setUserId] = useState("");
   const [household, setHousehold] = useState<Household | null>(null);
   const [list, setList] = useState<ShoppingList | null>(null);
@@ -31,10 +31,13 @@ export function MandadoPage() {
   const [voiceStopSignal, setVoiceStopSignal] = useState(0);
   const [detailItem, setDetailItem] = useState<ShoppingItem | null>(null);
   const [purchasingId, setPurchasingId] = useState<string | null>(null);
+  const [shoppingSessionTotal, setShoppingSessionTotal] = useState(0);
+  const [shoppingUndo, setShoppingUndo] = useState<{ itemId: string; previousStatus: PurchaseStatus; label: string } | null>(null);
   const [frequentProducts, setFrequentProducts] = useState<string[]>(defaultFrequentProducts);
   const [setupRequired, setSetupRequired] = useState(false);
   const loadInFlight = useRef(false);
   const queuedLoad = useRef(false);
+  const shoppingUndoTimer = useRef<number | null>(null);
   const householdId = household?.id;
   const listId = list?.id;
 
@@ -77,7 +80,7 @@ export function MandadoPage() {
       setList(nextList);
       setItems(nextItems);
     } catch {
-      setError("No pudimos cargar tu lista. Revisa que el servidor local siga activo e inténtalo de nuevo.");
+      setError("No pudimos cargar tu lista. Revisa tu conexión e inténtalo de nuevo.");
     } finally {
       loadInFlight.current = false;
       setLoading(false);
@@ -88,11 +91,13 @@ export function MandadoPage() {
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
+    if (!householdId) return;
     try {
+      const frequentProductsKey = `markelyst-${householdId}-frequent-products`;
       const saved = JSON.parse(window.localStorage.getItem(frequentProductsKey) ?? "[]") as unknown;
       if (Array.isArray(saved)) setFrequentProducts([...new Set([...saved.filter((entry): entry is string => typeof entry === "string"), ...defaultFrequentProducts])].slice(0, 10));
     } catch { /* usa los accesos predeterminados */ }
-  }, []);
+  }, [householdId]);
 
   useEffect(() => {
     if (!shoppingMode) return;
@@ -126,10 +131,23 @@ export function MandadoPage() {
   const omitted = useMemo(() => items.filter((item) => getStatus(item) === "omitted"), [items]);
   const groupedPending = useMemo(() => categoryOrder.map((category) => ({ category, items: pending.filter((item) => item.category === category) })).filter((group) => group.items.length), [categoryOrder, pending]);
 
+  useEffect(() => {
+    if (!shoppingMode) {
+      setShoppingSessionTotal(0);
+      setShoppingUndo(null);
+      return;
+    }
+    setShoppingSessionTotal((current) => current || pending.length);
+  }, [shoppingMode, pending.length]);
+
+  useEffect(() => () => {
+    if (shoppingUndoTimer.current) window.clearTimeout(shoppingUndoTimer.current);
+  }, []);
+
   function rememberProduct(name: string) {
     const next = [name, ...frequentProducts.filter((entry) => normalizeProductName(entry) !== normalizeProductName(name))].slice(0, 10);
     setFrequentProducts(next);
-    window.localStorage.setItem(frequentProductsKey, JSON.stringify(next));
+    if (householdId) window.localStorage.setItem(`markelyst-${householdId}-frequent-products`, JSON.stringify(next));
   }
 
   async function quickAdd(name: string) {
@@ -191,8 +209,13 @@ export function MandadoPage() {
   }
 
   async function changeStatus(item: ShoppingItem, status: PurchaseStatus) {
+    if (!online) {
+      toast("Sin conexión. Vuelve a conectarte para actualizar la lista.", "error");
+      return;
+    }
     if (status === "purchased" && purchasingId) return;
     const previousStatus = getStatus(item);
+    const nextPending = shoppingMode && status === "purchased" ? pending.find((entry) => entry.id !== item.id) : undefined;
     try {
       const updated = await setItemStatus(item.id, status);
       if (status !== previousStatus) navigator.vibrate?.(12);
@@ -201,16 +224,41 @@ export function MandadoPage() {
         await new Promise((resolve) => window.setTimeout(resolve, 360));
       }
       setItems((current) => current.map((entry) => entry.id === item.id ? updated : entry));
-      if (status === "omitted") toast("Producto omitido por ahora", "success", { label: "Deshacer", onClick: () => void undoStatus(updated.id, previousStatus) });
-      if (status === "purchased") toast("Producto enviado al historial", "success", { label: "Deshacer", onClick: () => void undoStatus(updated.id, previousStatus) });
-      if (status === "pending" && previousStatus !== "pending") toast("Producto devuelto a pendientes", "success", { label: "Deshacer", onClick: () => void undoStatus(updated.id, previousStatus) });
+      const message = status === "omitted" ? "Producto omitido por ahora" : status === "purchased" ? "Producto enviado al historial" : "Producto devuelto a pendientes";
+      if (shoppingMode) {
+        if (shoppingUndoTimer.current) window.clearTimeout(shoppingUndoTimer.current);
+        setShoppingUndo({ itemId: updated.id, previousStatus, label: item.name });
+        shoppingUndoTimer.current = window.setTimeout(() => setShoppingUndo(null), 5000);
+        toast(message, "success");
+        if (nextPending) {
+          window.setTimeout(() => {
+            const nextButton = document.getElementById(`shopping-action-${nextPending.id}`) as HTMLButtonElement | null;
+            nextButton?.scrollIntoView({ behavior: "smooth", block: "center" });
+            nextButton?.focus({ preventScroll: true });
+          }, 420);
+        }
+      } else {
+        toast(message, "success", { label: "Deshacer", onClick: () => void undoStatus(updated.id, previousStatus) });
+      }
     } catch { toast("No se pudo actualizar el producto", "error"); }
     finally { if (status === "purchased") setPurchasingId(null); }
   }
 
   async function undoStatus(itemId: string, status: PurchaseStatus) {
+    if (!online) {
+      toast("Sin conexión. Vuelve a conectarte para deshacer.", "error");
+      return;
+    }
+    setShoppingUndo(null);
     try { const restored = await setItemStatus(itemId, status); setItems((current) => current.map((entry) => entry.id === itemId ? restored : entry)); toast("Acción deshecha", "info"); }
     catch { toast("No se pudo deshacer la acción", "error"); }
+  }
+
+  async function undoShoppingChange() {
+    const action = shoppingUndo;
+    if (!action) return;
+    if (shoppingUndoTimer.current) window.clearTimeout(shoppingUndoTimer.current);
+    await undoStatus(action.itemId, action.previousStatus);
   }
 
   async function deleteItem(item: ShoppingItem) {
@@ -252,15 +300,24 @@ export function MandadoPage() {
       <div className="flex min-w-0 items-start justify-between gap-3"><div><p className="mb-1 text-[11px] font-bold uppercase tracking-[0.22em] text-app-accent sm:mb-2 sm:text-xs">Semana en curso</p><h1 className="font-serif text-4xl font-bold tracking-[-0.04em] text-app-text sm:text-5xl md:text-6xl">El mandado</h1><p className="mt-1 max-w-md text-sm leading-6 text-app-text-muted sm:mt-2">{pending.length ? `${pending.length} ${pending.length === 1 ? "pendiente" : "pendientes"}` : "Todo al día"} · {list?.title}</p></div><button type="button" onClick={() => setShoppingMode(!shoppingMode)} aria-pressed={shoppingMode} aria-label={shoppingMode ? "Desactivar modo compra" : "Activar modo compra"} title={shoppingMode ? "Desactivar modo compra" : "Activar modo compra"} className={`mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 transition active:scale-95 ${shoppingMode ? "border-app-primary-strong bg-app-primary-strong text-app-on-strong shadow-md" : "border-app-border bg-app-surface text-app-text-muted hover:border-app-primary hover:text-app-primary"}`}><ShoppingCart size={21} /></button></div>
     </div>
     {error && <div className="mb-5 flex items-center justify-between rounded-xl bg-app-accent/10 px-4 py-3 text-sm text-app-accent"><span>{error}</span><button onClick={() => setError("")} aria-label="Cerrar aviso">×</button></div>}
+    {shoppingMode && <div className="sticky top-0 z-20 mb-3 flex items-center gap-2 rounded-2xl border border-app-primary/20 bg-app-primary/10 px-3 py-2.5 shadow-sm backdrop-blur"><ShoppingCart size={16} className="shrink-0 text-app-primary" /><p className="min-w-0 text-xs font-bold text-app-primary"><span className="block">Modo compra</span><span className="block truncate text-[11px] font-medium text-app-text-muted">Toca Listo a la derecha · el siguiente se enfoca solo</span></p></div>}
     <div className="mb-4 sm:mb-6"><div className="group -mx-2 flex min-h-14 items-center gap-1 rounded-2xl border-2 border-app-border bg-app-surface px-3 py-2 shadow-sm transition hover:border-app-primary hover:shadow-md focus-within:border-app-primary sm:mx-0 sm:w-full sm:px-4"><button type="button" onClick={openAddSheet} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-1 py-2 text-left active:scale-[0.99]"><Search size={20} className="shrink-0 text-app-primary" /><span className="min-w-0 flex-1 truncate text-sm font-semibold text-app-text-muted">¿Qué falta en casa?</span></button><VoiceRecorderButton stopSignal={voiceStopSignal} onStart={startVoiceInput} onTranscriptChange={setVoiceText} onRecordingChange={setVoiceRecording} onError={(message) => toast(message, "error")} onLimitReached={() => toast("Llegaste al máximo de 1 minuto", "info")} /><button type="button" onClick={openAddSheet} aria-label="Agregar producto" title="Agregar producto" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-app-primary transition active:scale-95"><CirclePlus size={21} className="transition-transform group-hover:rotate-90" /></button></div><details className="group mt-1"><summary className="flex min-h-8 cursor-pointer list-none items-center justify-between rounded-xl px-1 text-xs font-semibold text-app-text-muted hover:text-app-primary"><span>Agregar rápido</span><ChevronDown size={16} className="transition-transform group-open:rotate-180" /></summary><div className="mt-1 flex gap-2 overflow-x-auto pb-1"><span className="sr-only">Productos frecuentes</span>{frequentProducts.map((product) => <button type="button" key={product} disabled={busy} onClick={() => void quickAdd(product)} className="min-h-10 shrink-0 rounded-full border border-app-border bg-app-surface px-3 py-2 text-xs font-semibold text-app-text transition hover:border-app-primary hover:text-app-primary disabled:opacity-50">{product}</button>)}</div></details>{list?.note && <p className="mt-1 text-xs text-app-text-muted">{list.note}</p>}</div>
-    <section aria-live="polite">{pending.length === 0 && omitted.length === 0 ? <Empty /> : <><div className="mb-1 flex items-center justify-between border-b border-app-border pb-1 sm:mb-2 sm:pb-2"><h2 className="font-serif text-xl font-bold tracking-tight text-app-text sm:text-2xl">Pendientes</h2><span className="rounded-full bg-app-surface-strong px-3 py-1 text-sm font-bold text-app-primary">{pending.length}</span></div><div className="space-y-1 pr-1">{groupedPending.map(({ category, items: categoryItems }) => <div key={category}><h3 className="sticky top-[5.5rem] z-10 border-b border-app-border bg-app-bg/95 px-1 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-app-accent backdrop-blur">{categoryLabels[category]}</h3>{categoryItems.map((item) => <ItemRow key={item.id} item={item} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>)}{omitted.length > 0 && <div className="mt-2"><h3 className="sticky top-[5.5rem] z-10 border-b border-app-border bg-app-bg/95 px-1 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-app-text-muted backdrop-blur">Omitidos por ahora</h3>{omitted.map((item) => <ItemRow key={item.id} item={item} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>}</div></>}</section>
-    {pending.length > 0 && <button onClick={() => void finish()} disabled={busy} className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border-2 border-app-primary px-4 py-3 text-sm font-bold uppercase tracking-[0.12em] text-app-primary hover:bg-app-primary-strong hover:text-app-on-strong disabled:opacity-50"><Check size={18} /> Terminé el mandado</button>}
+    {list && <ReplenishmentPlanner listId={list.id} onItemsAdded={async () => setItems(await getItems(list.id, true))} />}
+    <section aria-live="polite">{pending.length === 0 && omitted.length === 0 ? <Empty /> : <><div className="mb-1 flex items-center justify-between border-b border-app-border pb-1 sm:mb-2 sm:pb-2"><h2 className="font-serif text-xl font-bold tracking-tight text-app-text sm:text-2xl">Pendientes</h2><span className="rounded-full bg-app-surface-strong px-3 py-1 text-sm font-bold text-app-primary">{pending.length}</span></div><div className="space-y-1 pr-1">{groupedPending.map(({ category, items: categoryItems }) => <div key={category}><h3 className="sticky top-[5.5rem] z-10 border-b border-app-border bg-app-bg/95 px-1 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-app-accent backdrop-blur">{categoryLabels[category]}</h3>{categoryItems.map((item) => <ItemRow key={item.id} item={item} shoppingMode={shoppingMode} online={online} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>)}{omitted.length > 0 && <div className="mt-2"><h3 className="sticky top-[5.5rem] z-10 border-b border-app-border bg-app-bg/95 px-1 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-app-text-muted backdrop-blur">Omitidos por ahora</h3>{omitted.map((item) => <ItemRow key={item.id} item={item} shoppingMode={shoppingMode} online={online} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>}</div></>}</section>
+    {pending.length > 0 && <button onClick={() => void finish()} disabled={busy} className={`mt-5 flex w-full items-center justify-center gap-2 rounded-lg border-2 border-app-primary px-4 py-3 text-sm font-bold uppercase tracking-[0.12em] text-app-primary hover:bg-app-primary-strong hover:text-app-on-strong disabled:opacity-50 ${shoppingMode ? "mb-32" : ""}`}><Check size={18} /> Terminé el mandado</button>}
+    {shoppingMode && <div aria-hidden="true" className="h-28" />}
+    {shoppingMode && <ShoppingModeFooter completed={Math.max(0, shoppingSessionTotal - pending.length - omitted.length)} total={shoppingSessionTotal} undo={shoppingUndo} online={online} onUndo={() => void undoShoppingChange()} onExit={() => setShoppingMode(false)} />}
     {sheet && <ItemSheet mode={sheet.mode} item={sheet.item} existingItems={items.map(({ name, status }) => ({ name, status }))} busy={busy} voiceText={voiceText} voiceSessionId={voiceSessionId} voiceRecording={voiceRecording} onClose={closeInputSheet} onSave={saveItems} />}
     {detailItem && <ItemDetails item={detailItem} onClose={() => setDetailItem(null)} onEdit={() => { setDetailItem(null); setSheet({ mode: "edit", item: detailItem }); }} onStatus={(status) => { void changeStatus(detailItem, status); setDetailItem(null); }} />}
   </div>;
 }
 
-function ItemRow({ item, isPurchasing = false, onInfo, onStatus, onDelete, onEdit }: { item: ShoppingItem; isPurchasing?: boolean; onInfo: (item: ShoppingItem) => void; onStatus: (status: PurchaseStatus) => void; onDelete: (item: ShoppingItem) => void; onEdit: (item: ShoppingItem) => void }) {
+function ShoppingModeFooter({ completed, total, undo, online, onUndo, onExit }: { completed: number; total: number; undo: { label: string } | null; online: boolean; onUndo: () => void; onExit: () => void }) {
+  const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+  return <div className="pointer-events-none fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30 mx-auto max-w-lg"><div className="pointer-events-auto rounded-2xl border border-app-border bg-app-bg/95 p-3 shadow-xl backdrop-blur"><div className="flex items-center gap-3"><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2 text-xs font-bold text-app-text"><span>{total > 0 && completed >= total ? "Mandado completo" : `${completed} de ${total} listos`}</span><span className="text-app-primary">{percent}%</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-app-surface-muted" role="progressbar" aria-label="Progreso del mandado" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span className="block h-full rounded-full bg-app-success transition-[width] duration-300" style={{ width: `${percent}%` }} /></div></div><button type="button" onClick={onExit} className="min-h-11 shrink-0 rounded-xl border border-app-primary/30 bg-app-surface px-3 text-xs font-bold text-app-primary active:scale-95">Salir</button></div>{!online && <p className="mt-2 text-xs font-semibold text-app-accent">Sin conexión · no se pueden marcar productos</p>}{undo && <div className="mt-2 flex items-center justify-between gap-2 border-t border-app-border pt-2"><span className="min-w-0 truncate text-xs text-app-text-muted">{undo.label} actualizado</span><button type="button" onClick={onUndo} className="min-h-10 shrink-0 rounded-xl bg-app-primary-strong px-3 text-xs font-bold text-app-on-strong active:scale-95">Deshacer</button></div>}</div></div>;
+}
+
+function ItemRow({ item, shoppingMode = false, online = true, isPurchasing = false, onInfo, onStatus, onDelete, onEdit }: { item: ShoppingItem; shoppingMode?: boolean; online?: boolean; isPurchasing?: boolean; onInfo: (item: ShoppingItem) => void; onStatus: (status: PurchaseStatus) => void; onDelete: (item: ShoppingItem) => void; onEdit: (item: ShoppingItem) => void }) {
   const [swiped, setSwiped] = useState(false);
   const startX = useRef<number | null>(null);
   const moved = useRef(false);
@@ -273,7 +330,10 @@ function ItemRow({ item, isPurchasing = false, onInfo, onStatus, onDelete, onEdi
   const runAction = (action: () => void) => { setSwiped(false); action(); };
   const quantityLabel = item.quantity ? `${item.quantity} ${item.unit}` : item.unit;
   const addedBy = item.added_by_profile?.display_name ?? "Alguien";
-  return <div className="relative overflow-hidden border-b border-app-border"><div className="absolute inset-y-0 right-0 flex w-28 items-stretch"><button type="button" onClick={() => runAction(() => onStatus(purchased ? "pending" : omitted ? "pending" : "purchased"))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-success text-app-on-strong disabled:opacity-70" disabled={isPurchasing} aria-label={purchased ? `Marcar ${item.name} como pendiente` : omitted ? `Devolver ${item.name} a pendientes` : "Marcar como comprado"}>{purchased || omitted ? <RotateCcw size={15} /> : <Check size={15} />}<span className="text-[9px] font-bold uppercase">{purchased || omitted ? "Volver" : "Listo"}</span></button><button type="button" onClick={() => runAction(() => onEdit(item))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-primary text-app-on-strong" aria-label={`Editar ${item.name}`}><Pencil size={15} /><span className="text-[9px] font-bold uppercase">Editar</span></button><button type="button" onClick={() => runAction(() => onDelete(item))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-accent text-app-on-strong" aria-label={`Eliminar ${item.name}`}><Trash2 size={15} /><span className="text-[9px] font-bold uppercase">Borrar</span></button></div><article aria-busy={isPurchasing} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} className={`relative bg-app-bg px-1 py-2 transition-transform duration-200 ${isPurchasing ? "pointer-events-none animate-purchase-out" : swiped ? "-translate-x-28" : "translate-x-0"}`}><div className="flex min-h-9 items-center gap-2"><button type="button" disabled={isPurchasing} onClick={() => onStatus(omitted ? "pending" : purchased ? "pending" : "purchased")} aria-label={`Marcar ${item.name} como ${purchased ? "pendiente" : omitted ? "pendiente" : "comprado"}`} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-app-primary transition-transform hover:bg-app-surface-muted active:scale-90 disabled:pointer-events-none">{isPurchasing ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-success text-app-on-strong animate-purchase-check"><Check size={13} /></span> : purchased ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-success text-app-on-strong"><Check size={13} /></span> : omitted ? <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-app-text-muted"><CircleOff size={12} /></span> : <span className="h-5 w-5 rounded-full border-2 border-app-primary" />}</button><button type="button" onClick={() => { if (moved.current) { moved.current = false; return; } onInfo(item); }} className={`flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-semibold ${purchased || omitted ? "text-app-text-muted" : "text-app-text"}`} aria-label={`Ver información de ${item.name}`}><span className={`min-w-0 flex-1 truncate ${purchased ? "line-through" : ""}`}>{item.name}</span><span className="shrink-0 rounded-full bg-app-primary/10 px-1.5 py-0.5 text-[11px] font-bold leading-4 text-app-primary" aria-label={quantityLabel}>{quantityLabel}</span></button><span className="max-w-[34%] shrink-0 truncate text-right text-[10px] font-medium leading-4 text-app-text-muted sm:max-w-none sm:text-xs" aria-label={`Agregado por ${addedBy}`} title={addedBy}>· {addedBy}</span><button type="button" onClick={() => onEdit(item)} className="hidden rounded-lg p-1.5 text-app-text-muted transition-transform active:scale-90 hover:bg-app-surface-muted hover:text-app-primary sm:inline-flex" aria-label={`Editar ${item.name}`}><Pencil size={15} /></button><button type="button" onClick={() => onDelete(item)} className="hidden rounded-lg p-1.5 text-app-text-muted transition-transform active:scale-90 hover:bg-app-accent/10 hover:text-app-accent sm:inline-flex" aria-label={`Eliminar ${item.name}`}><Trash2 size={16} /></button></div></article></div>;
+  const nextStatus = purchased || omitted ? "pending" : "purchased";
+  const nextLabel = purchased || omitted ? "Volver" : "Listo";
+  const statusButton = <button id={shoppingMode ? `shopping-action-${item.id}` : undefined} type="button" disabled={isPurchasing || !online} onClick={() => onStatus(nextStatus)} aria-label={`Marcar ${item.name} como ${purchased || omitted ? "pendiente" : "comprado"}`} title={!online ? "Conéctate para actualizar" : undefined} className={shoppingMode ? "flex h-14 w-14 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-app-success text-app-on-strong shadow-sm transition-transform active:scale-95 disabled:pointer-events-none disabled:opacity-50" : "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-app-primary transition-transform hover:bg-app-surface-muted active:scale-90 disabled:pointer-events-none disabled:opacity-50"}>{isPurchasing ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-success text-app-on-strong animate-purchase-check"><Check size={13} /></span> : purchased ? <span className="flex h-5 w-5 items-center justify-center rounded-full bg-app-success text-app-on-strong"><Check size={13} /></span> : omitted ? <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-app-text-muted"><CircleOff size={12} /></span> : <span className={shoppingMode ? "flex h-7 w-7 items-center justify-center rounded-full border-2 border-app-on-strong" : "h-5 w-5 rounded-full border-2 border-app-primary"}>{shoppingMode && <Check size={16} />}</span>}{shoppingMode && <span className="text-[10px] font-extrabold uppercase tracking-wide">{nextLabel}</span>}</button>;
+  return <div className="relative overflow-hidden border-b border-app-border">{!shoppingMode && <div className="absolute inset-y-0 right-0 flex w-28 items-stretch"><button type="button" onClick={() => runAction(() => onStatus(nextStatus))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-success text-app-on-strong disabled:opacity-70" disabled={isPurchasing || !online} aria-label={purchased ? `Marcar ${item.name} como pendiente` : omitted ? `Devolver ${item.name} a pendientes` : "Marcar como comprado"}>{purchased || omitted ? <RotateCcw size={15} /> : <Check size={15} />}<span className="text-[9px] font-bold uppercase">{nextLabel}</span></button><button type="button" onClick={() => runAction(() => onEdit(item))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-primary text-app-on-strong" aria-label={`Editar ${item.name}`}><Pencil size={15} /><span className="text-[9px] font-bold uppercase">Editar</span></button><button type="button" onClick={() => runAction(() => onDelete(item))} className="flex flex-1 flex-col items-center justify-center gap-1 bg-app-accent text-app-on-strong" aria-label={`Eliminar ${item.name}`}><Trash2 size={15} /><span className="text-[9px] font-bold uppercase">Borrar</span></button></div>}<article aria-busy={isPurchasing} onTouchStart={shoppingMode ? undefined : onTouchStart} onTouchMove={shoppingMode ? undefined : onTouchMove} onTouchEnd={shoppingMode ? undefined : onTouchEnd} className={`relative bg-app-bg ${shoppingMode ? "px-2 py-2.5" : "px-1 py-2"} transition-transform duration-200 ${isPurchasing ? "pointer-events-none animate-purchase-out" : swiped ? "-translate-x-28" : "translate-x-0"}`}><div className={`flex items-center ${shoppingMode ? "min-h-[4.5rem] gap-3" : "min-h-9 gap-2"}`}>{!shoppingMode && statusButton}<button type="button" onClick={() => { if (moved.current) { moved.current = false; return; } onInfo(item); }} className={`flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-semibold ${purchased || omitted ? "text-app-text-muted" : "text-app-text"}`} aria-label={`Ver información de ${item.name}`}><span className={`min-w-0 flex-1 truncate ${purchased ? "line-through" : ""}`}>{item.name}</span><span className="shrink-0 rounded-full bg-app-primary/10 px-1.5 py-0.5 text-[11px] font-bold leading-4 text-app-primary" aria-label={quantityLabel}>{quantityLabel}</span></button>{!shoppingMode && <span className="max-w-[34%] shrink-0 truncate text-right text-[10px] font-medium leading-4 text-app-text-muted sm:max-w-none sm:text-xs" aria-label={`Agregado por ${addedBy}`} title={addedBy}>· {addedBy}</span>}{!shoppingMode && <><button type="button" onClick={() => onEdit(item)} className="hidden rounded-lg p-1.5 text-app-text-muted transition-transform active:scale-90 hover:bg-app-surface-muted hover:text-app-primary sm:inline-flex" aria-label={`Editar ${item.name}`}><Pencil size={15} /></button><button type="button" onClick={() => onDelete(item)} className="hidden rounded-lg p-1.5 text-app-text-muted transition-transform active:scale-90 hover:bg-app-accent/10 hover:text-app-accent sm:inline-flex" aria-label={`Eliminar ${item.name}`}><Trash2 size={16} /></button></>}{shoppingMode && statusButton}</div></article></div>;
 }
 
 function ItemDetails({ item, onClose, onEdit, onStatus }: { item: ShoppingItem; onClose: () => void; onEdit: () => void; onStatus: (status: PurchaseStatus) => void }) {

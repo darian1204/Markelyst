@@ -10,10 +10,8 @@ declare
   generated_code text;
 begin
   if auth.uid() is null then raise exception 'Sesión no disponible.'; end if;
-  if exists (select 1 from public.households) then raise exception 'La casa ya existe.'; end if;
-
   loop
-    generated_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8));
+    generated_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
     exit when not exists (select 1 from public.households where access_code = generated_code);
   end loop;
 

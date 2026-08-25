@@ -52,6 +52,8 @@ Si ya ejecutaste `supabase/schema.sql`, ejecuta también `supabase/product-alias
 
 Si ya ejecutaste una versión anterior y aparece `function gen_random_bytes(integer) does not exist`, ejecuta `supabase/fix-household-code.sql` una sola vez.
 
+Para habilitar varias casas en una base existente, ejecuta `supabase/multi-households.sql` una sola vez. No borra la casa ni los datos actuales; permite crear casas adicionales y regenerar sus tokens privados.
+
 ## Precios del mandado
 
 Para instalaciones existentes, ejecuta `supabase/shopping-prices.sql` una sola vez en Supabase SQL Editor. En instalaciones nuevas, las tablas ya están incluidas en `supabase/schema.sql`. Después configura `FIRECRAWL_API_KEY` en `.env.local` y en Vercel. Sin esa variable, la app conserva y muestra snapshots guardados, pero no hace búsquedas nuevas.
@@ -66,7 +68,7 @@ Al marcar un producto como **Listo**, deja de aparecer en la lista activa y se r
 
 ## Casa compartida
 
-La primera cuenta crea la casa principal y comparte el código mostrado en Configuración. Las siguientes cuentas se registran y se unen usando ese código. Las políticas RLS limitan los datos a los miembros de la misma casa.
+Cada cuenta puede crear varias casas o unirse usando el token privado de otra casa. El selector de casa activa mantiene listas, historial, aprendizaje y preferencias separados. Las políticas RLS limitan los datos a los miembros de la casa seleccionada.
 
 ## NFC
 
@@ -115,4 +117,4 @@ lib/types.ts          Tipos y etiquetas compartidas
 
 ## Seguridad y alcance
 
-La base usa Row Level Security (RLS). El frontend solo utiliza la publishable/anon key; nunca expongas una service-role key. El MVP asume una sola casa principal y una membresía por cuenta.
+La base usa Row Level Security (RLS). El frontend solo utiliza la publishable/anon key; nunca expongas una service-role key. Cada registro se limita a su `household_id` y el token de invitación puede regenerarse desde el selector de casa.

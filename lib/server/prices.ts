@@ -33,7 +33,8 @@ export const retailers: RetailerDefinition[] = [
   { id: "alsuper", name: "Alsuper", domain: "alsuper.com" },
 ];
 
-const SEARCH_TIMEOUT_MS = 25_000;
+// El presupuesto ejecuta varias búsquedas; un proveedor lento no debe bloquear toda la lista.
+const SEARCH_TIMEOUT_MS = 9_000;
 
 export function isPriceSearchEnabled() {
   return Boolean(process.env.FIRECRAWL_API_KEY?.trim());

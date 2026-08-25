@@ -1,7 +1,8 @@
 import "server-only";
 
+import { cookies } from "next/headers";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, ShoppingItem, ShoppingList, ItemDraft, AliasSuggestion, HistorySummaryData, ItemCategory, ProductAlias, HouseholdProduct, HouseholdProductInput, HouseholdProductPreference, HouseholdProductPreferenceInput, PriceSnapshot, PriceSnapshotInput, ShoppingEstimate, ShoppingEstimateItem, ShoppingEstimateItemInput } from "@/lib/types";
+import type { Household, HouseholdMember, Profile, PurchaseHistoryItem, ShoppingItem, ShoppingList, ItemDraft, AliasSuggestion, HistorySummaryData, ItemCategory, ProductAlias, HouseholdProduct, HouseholdProductInput, HouseholdProductPreference, HouseholdProductPreferenceInput, PriceSnapshot, PriceSnapshotInput, ReplenishmentPreference, ShoppingEstimate, ShoppingEstimateItem, ShoppingEstimateItemInput } from "@/lib/types";
 import { combineProductNotes, normalizeProductName } from "@/lib/product-utils";
 
 export type { ItemDraft } from "@/lib/types";
@@ -13,6 +14,8 @@ const preferenceColumns = "id, household_id, normalized_name, canonical_name, pr
 const snapshotColumns = "id, household_id, normalized_product_name, retailer, source_url, title, brand, package_quantity, package_unit, price, promo_price, availability, captured_at, confidence";
 const estimateColumns = "id, shopping_list_id, status, minimum_total, estimated_total, maximum_total, priced_items, total_items, currency, created_at, expires_at";
 const estimateItemColumns = "id, estimate_id, shopping_item_id, retailer, matched_title, source_url, unit_price, line_total, price_per_base_unit, captured_at, confidence, status, history_average_30d, history_min_30d";
+const replenishmentPreferenceColumns = "id, household_id, normalized_name, canonical_name, enabled, preferred_interval_days, snoozed_until, created_by, updated_at";
+export const ACTIVE_HOUSEHOLD_COOKIE = "markelyst-active-household";
 
 type SupabaseClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
@@ -61,11 +64,25 @@ function itemWithProfileMap(row: ShoppingItem, profiles: Map<string, Profile>) {
   };
 }
 
-export async function getHousehold(userId: string): Promise<Household | null> {
+export async function getHouseholds(userId: string): Promise<Household[]> {
   const supabase = await createSupabaseServerClient();
   void cleanupOldData(supabase);
-  const { data } = await supabase.from("household_members").select("households(id, name, access_code, owner_id, created_at)").eq("user_id", userId).limit(1).maybeSingle();
-  return (data?.households as Household | null | undefined) ?? null;
+  const { data, error } = await supabase.from("household_members").select("households(id, name, access_code, owner_id, created_at), created_at").eq("user_id", userId).order("created_at");
+  if (error) throw error;
+  return (data ?? []).flatMap((entry) => {
+    const relation = entry.households as unknown;
+    if (Array.isArray(relation)) return relation.filter((item): item is Household => Boolean(item)) as Household[];
+    return relation ? [relation as Household] : [];
+  });
+}
+
+export async function getHousehold(userId: string, preferredHouseholdId?: string): Promise<Household | null> {
+  const households = await getHouseholds(userId);
+  let requestedId = preferredHouseholdId;
+  if (!requestedId) {
+    try { requestedId = (await cookies()).get(ACTIVE_HOUSEHOLD_COOKIE)?.value; } catch { /* fuera de una request de Next */ }
+  }
+  return households.find((household) => household.id === requestedId) ?? households[0] ?? null;
 }
 
 export async function getMembers(householdId: string): Promise<HouseholdMember[]> {
@@ -79,10 +96,10 @@ export async function getMembers(householdId: string): Promise<HouseholdMember[]
   });
 }
 
-export async function createHouseholdForFirstUser() {
+export async function createHouseholdForUser(name = "Mi casa") {
   const supabase = await createSupabaseServerClient();
-  const { data, error } = await supabase.rpc("create_main_household");
-  if (error) throw new Error(error.message.includes("already exists") ? "La casa ya existe. Únete usando su código de acceso." : error.message);
+  const { data, error } = await supabase.rpc("create_household", { p_name: name.trim().slice(0, 60) || "Mi casa" });
+  if (error) throw new Error(error.message);
   return data as Household;
 }
 
@@ -90,6 +107,13 @@ export async function joinHouseholdByAccessCode(accessCode: string) {
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.rpc("join_household_by_code", { p_access_code: accessCode.trim().toUpperCase() });
   if (error) throw new Error(error.message.includes("not found") ? "El código de acceso no existe." : error.message);
+  return data as Household;
+}
+
+export async function regenerateHouseholdAccessCode(householdId: string) {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.rpc("regenerate_household_access_code", { p_household_id: householdId });
+  if (error) throw error;
   return data as Household;
 }
 
@@ -204,6 +228,30 @@ export async function listPurchaseHistory(householdId: string): Promise<Purchase
     const item = itemWithProfileMap(row, profiles);
     return { ...item, list_title: list?.title ?? "Lista" } as PurchaseHistoryItem;
   });
+}
+
+export async function getReplenishmentPreferences(householdId: string): Promise<ReplenishmentPreference[]> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.from("household_replenishment_preferences").select(replenishmentPreferenceColumns).eq("household_id", householdId);
+  if (error) throw error;
+  return (data ?? []) as ReplenishmentPreference[];
+}
+
+export async function upsertReplenishmentPreference(householdId: string, userId: string, input: { canonical_name: string; enabled?: boolean; preferred_interval_days?: number | null; snoozed_until?: string | null }) {
+  const supabase = await createSupabaseServerClient();
+  const normalizedName = normalizeProductName(input.canonical_name);
+  const { data, error } = await supabase.from("household_replenishment_preferences").upsert({
+    household_id: householdId,
+    normalized_name: normalizedName,
+    canonical_name: input.canonical_name.trim(),
+    ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+    ...(input.preferred_interval_days !== undefined ? { preferred_interval_days: input.preferred_interval_days } : {}),
+    ...(input.snoozed_until !== undefined ? { snoozed_until: input.snoozed_until } : {}),
+    created_by: userId,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: "household_id,normalized_name" }).select(replenishmentPreferenceColumns).single();
+  if (error) throw error;
+  return data as ReplenishmentPreference;
 }
 
 export async function reuseList(sourceListId: string, householdId: string, userId: string) {

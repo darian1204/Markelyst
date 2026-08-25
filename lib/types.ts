@@ -136,6 +136,7 @@ export type ShoppingEstimate = {
   created_at: string;
   expires_at: string;
   items: ShoppingEstimateItem[];
+  scenarios?: ShoppingBudgetScenario[];
   message?: string;
 };
 
@@ -209,6 +210,59 @@ export type ShoppingItem = {
 
 export type PurchaseHistoryItem = ShoppingItem & {
   list_title: string;
+};
+
+export type ReplenishmentPreference = {
+  id: string;
+  household_id: string;
+  normalized_name: string;
+  canonical_name: string;
+  enabled: boolean;
+  preferred_interval_days: number | null;
+  snoozed_until: string | null;
+  created_by: string;
+  updated_at: string;
+};
+
+export type ReplenishmentSuggestion = ItemDraft & {
+  normalized_name: string;
+  purchase_count: number;
+  typical_interval_days: number;
+  days_since_last_purchase: number;
+  confidence: "high" | "medium";
+  reason: string;
+};
+
+export type ReplenishmentResponse = {
+  suggestions: ReplenishmentSuggestion[];
+  analyzed_purchases: number;
+  generated_at: string;
+  message?: string;
+};
+
+export type HistoryCleanupSuggestion = {
+  item_id: string;
+  current: ItemDraft;
+  proposed: ItemDraft;
+  reason: string;
+  confidence: number;
+};
+
+export type HistoryCleanupResponse = {
+  suggestions: HistoryCleanupSuggestion[];
+  analyzed_items: number;
+  used_ai: boolean;
+  generated_at: string;
+  message?: string;
+};
+
+export type ShoppingBudgetScenario = {
+  id: "cheapest_split" | "walmart" | "alsuper";
+  label: string;
+  description: string;
+  total: number;
+  priced_items: number;
+  total_items: number;
 };
 
 export type ShoppingList = {

@@ -7,6 +7,7 @@ import { Calculator, ClipboardList, History, LogOut, Moon, MoreVertical, Refresh
 import { useState } from "react";
 import { signOut as signOutApi } from "@/lib/api";
 import { useApp } from "@/components/app-providers";
+import { HouseholdSwitcher } from "@/components/household-switcher";
 
 const links = [
   { href: "/casa/mandado", label: "Mi mandado", icon: ClipboardList },
@@ -31,15 +32,15 @@ export function AppShell({ children, homeName }: { children: React.ReactNode; ho
     <div className="min-h-screen bg-app-bg">
       <header className="sticky top-0 z-20 border-b border-app-border/80 bg-app-bg/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 md:px-10">
-          <Link href="/casa/mandado" className="flex items-center gap-3" onClick={() => setMenuOpen(false)}>
+          <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-app-primary-strong shadow-sm transition-transform active:scale-90">
-              <Image src="/markelyst-mark.png" alt="" width={40} height={40} className="h-full w-full object-cover" priority />
+              <Link href="/casa/mandado" onClick={() => setMenuOpen(false)}><Image src="/markelyst-mark.png" alt="" width={40} height={40} className="h-full w-full object-cover" priority /></Link>
             </span>
-            <span>
-              <span className="block font-serif text-xl font-bold tracking-tight text-app-text">Markelyst</span>
-              <span className="block text-[11px] font-bold uppercase tracking-[0.16em] text-app-success">Lista compartida · {homeName}</span>
+            <span className="min-w-0">
+              <Link href="/casa/mandado" onClick={() => setMenuOpen(false)} className="block font-serif text-xl font-bold tracking-tight text-app-text">Markelyst</Link>
+              <HouseholdSwitcher currentName={homeName} />
             </span>
-          </Link>
+          </div>
           {pathname === "/casa/mandado" && <button type="button" onClick={() => window.dispatchEvent(new Event("refresh-list"))} className="ml-auto mr-1 min-h-11 min-w-11 rounded-xl p-2 text-app-text-muted transition-transform active:scale-90 hover:text-app-primary md:hidden" aria-label="Actualizar lista" title="Actualizar lista"><RefreshCw size={19} /></button>}
           <button type="button" className="min-h-11 min-w-11 rounded-xl p-2 text-app-text transition-transform active:scale-90 md:hidden" aria-label="Abrir menú" onClick={() => setMenuOpen(!menuOpen)}>
             {menuOpen ? <X size={22} /> : <MoreVertical size={22} />}
