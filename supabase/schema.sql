@@ -196,8 +196,8 @@ create index if not exists shopping_estimates_list_created
 create index if not exists shopping_estimate_items_estimate
   on public.shopping_estimate_items(estimate_id, status);
 
-create unique index if not exists one_household_per_user
-  on public.household_members(user_id);
+-- La aplicación permite varias casas por cuenta; elimina la restricción del MVP anterior.
+drop index if exists public.one_household_per_user;
 
 -- Si el proyecto ya tenía la migración anterior, quitamos triggers que reemplazaban
 -- la hora del celular por now() y bloqueaban los cambios del nuevo flujo.
@@ -327,7 +327,7 @@ declare
   generated_code text;
 begin
   if auth.uid() is null then raise exception 'Sesión no disponible.'; end if;
-  if not public.is_household_member(p_household_id) then raise exception 'Casa no disponible.'; end if;
+  if not public.is_household_owner(p_household_id) then raise exception 'Solo el propietario puede regenerar el código.'; end if;
   loop
     generated_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
     exit when not exists (select 1 from public.households where access_code = generated_code);
@@ -403,7 +403,7 @@ create policy households_select on public.households for select to authenticated
   using (public.is_household_member(id));
 drop policy if exists households_update on public.households;
 create policy households_update on public.households for update to authenticated
-  using (public.is_household_member(id)) with check (public.is_household_member(id));
+  using (public.is_household_owner(id)) with check (public.is_household_owner(id));
 
 drop policy if exists household_members_select on public.household_members;
 create policy household_members_select on public.household_members for select to authenticated
@@ -504,7 +504,7 @@ grant execute on function public.create_main_household() to authenticated;
 grant execute on function public.join_household_by_code(text) to authenticated;
 grant execute on function public.create_household(text) to authenticated;
 grant execute on function public.regenerate_household_access_code(uuid) to authenticated;
-grant execute on function public.cleanup_old_shopping_data() to authenticated;
+revoke execute on function public.cleanup_old_shopping_data() from public, anon, authenticated;
 
 -- Si ya existían usuarios antes de crear el trigger, sincroniza sus perfiles.
 insert into public.profiles (id, email, display_name)

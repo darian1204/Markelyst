@@ -1,6 +1,9 @@
 -- Markelyst: varias casas por cuenta, con token independiente por casa.
 -- Ejecutar en Supabase SQL Editor después del esquema actual.
 
+-- El esquema inicial del MVP impedía que una cuenta perteneciera a varias casas.
+drop index if exists public.one_household_per_user;
+
 create or replace function public.create_household(p_name text default 'Mi casa')
 returns public.households
 language plpgsql security definer set search_path = public
@@ -41,7 +44,7 @@ declare
   generated_code text;
 begin
   if auth.uid() is null then raise exception 'Sesión no disponible.'; end if;
-  if not public.is_household_member(p_household_id) then raise exception 'Casa no disponible.'; end if;
+  if not public.is_household_owner(p_household_id) then raise exception 'Solo el propietario puede regenerar el código.'; end if;
   loop
     generated_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
     exit when not exists (select 1 from public.households where access_code = generated_code);
@@ -55,4 +58,7 @@ grant execute on function public.regenerate_household_access_code(uuid) to authe
 
 drop policy if exists households_update on public.households;
 create policy households_update on public.households for update to authenticated
-  using (public.is_household_member(id)) with check (public.is_household_member(id));
+  using (public.is_household_owner(id)) with check (public.is_household_owner(id));
+
+-- La limpieza global la ejecuta el job programado, no cada usuario autenticado.
+revoke execute on function public.cleanup_old_shopping_data() from public, anon, authenticated;

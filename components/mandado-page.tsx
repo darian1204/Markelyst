@@ -38,8 +38,20 @@ export function MandadoPage() {
   const loadInFlight = useRef(false);
   const queuedLoad = useRef(false);
   const shoppingUndoTimer = useRef<number | null>(null);
+  const itemFetchEpoch = useRef(0);
+  const itemMutationInFlight = useRef(false);
+  const itemPollInFlight = useRef(false);
+  const shoppingSessionItemIds = useRef<Set<string>>(new Set());
+  const shoppingSessionInitialized = useRef(false);
   const householdId = household?.id;
   const listId = list?.id;
+
+  async function withItemMutation<T>(operation: () => Promise<T>): Promise<T> {
+    itemMutationInFlight.current = true;
+    itemFetchEpoch.current += 1;
+    try { return await operation(); }
+    finally { itemMutationInFlight.current = false; }
+  }
 
   function openAddSheet() {
     if (voiceRecording) return;
@@ -123,7 +135,17 @@ export function MandadoPage() {
 
   useEffect(() => {
     if (!listId || !householdId) return;
-    const timer = window.setInterval(() => { void getItems(listId, true).then(setItems).catch(() => undefined); }, 5000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible" || itemMutationInFlight.current || itemPollInFlight.current) return;
+      itemPollInFlight.current = true;
+      const requestEpoch = itemFetchEpoch.current;
+      void getItems(listId, true)
+        .then((nextItems) => {
+          if (requestEpoch === itemFetchEpoch.current && !itemMutationInFlight.current) setItems(nextItems);
+        })
+        .catch(() => undefined)
+        .finally(() => { itemPollInFlight.current = false; });
+    }, 5000);
     return () => window.clearInterval(timer);
   }, [householdId, listId]);
 
@@ -133,12 +155,25 @@ export function MandadoPage() {
 
   useEffect(() => {
     if (!shoppingMode) {
+      shoppingSessionInitialized.current = false;
+      shoppingSessionItemIds.current.clear();
       setShoppingSessionTotal(0);
       setShoppingUndo(null);
       return;
     }
-    setShoppingSessionTotal((current) => current || pending.length);
-  }, [shoppingMode, pending.length]);
+    if (loading) return;
+    if (!shoppingSessionInitialized.current) {
+      shoppingSessionItemIds.current = new Set(pending.map((item) => item.id));
+      shoppingSessionInitialized.current = true;
+      setShoppingSessionTotal(shoppingSessionItemIds.current.size);
+    }
+  }, [loading, shoppingMode, pending]);
+
+  const shoppingSessionCompleted = useMemo(() => {
+    if (!shoppingMode) return 0;
+    const purchasedIds = new Set(items.filter((item) => getStatus(item) === "purchased").map((item) => item.id));
+    return [...shoppingSessionItemIds.current].filter((itemId) => purchasedIds.has(itemId)).length;
+  }, [items, shoppingMode]);
 
   useEffect(() => () => {
     if (shoppingUndoTimer.current) window.clearTimeout(shoppingUndoTimer.current);
@@ -158,7 +193,7 @@ export function MandadoPage() {
     }
     setBusy(true);
     try {
-      const item = await addItem(list.id, { name, ...inferProductDetails(name) });
+      const item = await withItemMutation(() => addItem(list.id, { name, ...inferProductDetails(name) }));
       void learnHouseholdProduct({ alias: name, canonical_name: name, quantity: item.quantity ?? "1", unit: item.unit, category: item.category, note: item.note ?? "" }).catch(() => undefined);
       setItems(await getItems(list.id, true));
       rememberProduct(name);
@@ -175,7 +210,7 @@ export function MandadoPage() {
       if (sheet?.mode === "edit" && sheet.item) {
         const duplicate = items.some((entry) => entry.id !== sheet.item?.id && getStatus(entry) !== "purchased" && normalizeProductName(entry.name) === normalizeProductName(drafts[0].name));
         if (duplicate) { toast("Ese producto ya está en la lista", "error"); return; }
-        await updateItem(sheet.item.id, drafts[0]);
+        await withItemMutation(() => updateItem(sheet.item!.id, drafts[0]));
         toast("Producto actualizado", "success");
       } else {
         const existingNames = new Set(items.filter((item) => getStatus(item) !== "purchased").map((item) => normalizeProductName(item.name)));
@@ -186,7 +221,7 @@ export function MandadoPage() {
           return true;
         });
         if (!uniqueDrafts.length) { toast("Esos productos ya están en la lista", "error"); return; }
-        const insertedItems = await Promise.all(uniqueDrafts.map((draft) => addItem(list.id, draft)));
+        const insertedItems = await withItemMutation(() => Promise.all(uniqueDrafts.map((draft) => addItem(list.id, draft))));
         await Promise.all(insertedItems.map((item) => {
           const learnedEntry = learned.find((entry) => normalizeProductName(entry.canonical_name) === normalizeProductName(item.name));
           return learnHouseholdProduct(learnedEntry ?? { alias: item.name, canonical_name: item.name, quantity: item.quantity ?? "1", unit: item.unit, category: item.category, note: item.note ?? "" }).catch(() => undefined);
@@ -202,7 +237,7 @@ export function MandadoPage() {
 
   async function undoAddedItems(itemIds: string[]) {
     try {
-      await Promise.all(itemIds.map((itemId) => removeItem(itemId)));
+      await withItemMutation(() => Promise.all(itemIds.map((itemId) => removeItem(itemId))));
       if (list) setItems(await getItems(list.id, true));
       toast("Productos quitados", "info");
     } catch { toast("No se pudieron deshacer los productos", "error"); }
@@ -217,7 +252,7 @@ export function MandadoPage() {
     const previousStatus = getStatus(item);
     const nextPending = shoppingMode && status === "purchased" ? pending.find((entry) => entry.id !== item.id) : undefined;
     try {
-      const updated = await setItemStatus(item.id, status);
+      const updated = await withItemMutation(() => setItemStatus(item.id, status));
       if (status !== previousStatus) navigator.vibrate?.(12);
       if (status === "purchased") {
         setPurchasingId(item.id);
@@ -250,7 +285,7 @@ export function MandadoPage() {
       return;
     }
     setShoppingUndo(null);
-    try { const restored = await setItemStatus(itemId, status); setItems((current) => current.map((entry) => entry.id === itemId ? restored : entry)); toast("Acción deshecha", "info"); }
+    try { const restored = await withItemMutation(() => setItemStatus(itemId, status)); setItems((current) => current.map((entry) => entry.id === itemId ? restored : entry)); toast("Acción deshecha", "info"); }
     catch { toast("No se pudo deshacer la acción", "error"); }
   }
 
@@ -264,7 +299,7 @@ export function MandadoPage() {
   async function deleteItem(item: ShoppingItem) {
     if (!window.confirm(`¿Eliminar "${item.name}" de la lista?`)) return;
     try {
-      await removeItem(item.id);
+      await withItemMutation(() => removeItem(item.id));
       setItems((current) => current.filter((entry) => entry.id !== item.id));
       toast("Producto eliminado", "success", { label: "Deshacer", onClick: () => void undoDelete(item) });
     }
@@ -273,7 +308,7 @@ export function MandadoPage() {
 
   async function undoDelete(item: ShoppingItem) {
     if (!list) return;
-    try { const restored = await addItem(list.id, { name: item.name, quantity: item.quantity, unit: item.unit, category: item.category, note: item.note ?? "" }); setItems((current) => [...current, restored]); toast("Producto restaurado", "success"); }
+    try { const restored = await withItemMutation(() => addItem(list.id, { name: item.name, quantity: item.quantity, unit: item.unit, category: item.category, note: item.note ?? "" })); setItems((current) => [...current, restored]); toast("Producto restaurado", "success"); }
     catch { toast("No se pudo restaurar el producto", "error"); }
   }
 
@@ -282,13 +317,13 @@ export function MandadoPage() {
     if (!window.confirm("¿Cerrar esta lista? Podrás restaurarla como un nuevo mandado desde Deshacer durante unos segundos.")) return;
     const sourceListId = list.id;
     setBusy(true);
-    try { await completeList(sourceListId); await load(); toast("Lista completada", "success", { label: "Deshacer", onClick: () => void undoFinish(sourceListId) }); }
+    try { await withItemMutation(() => completeList(sourceListId)); await load(); toast("Lista completada", "success", { label: "Deshacer", onClick: () => void undoFinish(sourceListId) }); }
     catch { toast("No se pudo cerrar la lista", "error"); } finally { setBusy(false); }
   }
 
   async function undoFinish(sourceListId: string) {
     setBusy(true);
-    try { await reuseList(sourceListId); await load(); toast("Lista restaurada como mandado activo", "success"); }
+    try { await withItemMutation(() => reuseList(sourceListId)); await load(); toast("Lista restaurada como mandado activo", "success"); }
     catch { toast("No se pudo restaurar la lista", "error"); }
     finally { setBusy(false); }
   }
@@ -306,7 +341,7 @@ export function MandadoPage() {
     <section aria-live="polite">{pending.length === 0 && omitted.length === 0 ? <Empty /> : <><div className="mb-1 flex items-center justify-between border-b border-app-border pb-1 sm:mb-2 sm:pb-2"><h2 className="font-serif text-xl font-bold tracking-tight text-app-text sm:text-2xl">Pendientes</h2><span className="rounded-full bg-app-surface-strong px-3 py-1 text-sm font-bold text-app-primary">{pending.length}</span></div><div className="space-y-1 pr-1">{groupedPending.map(({ category, items: categoryItems }) => <div key={category}><h3 className="sticky top-[5.5rem] z-10 border-b border-app-border bg-app-bg/95 px-1 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-app-accent backdrop-blur">{categoryLabels[category]}</h3>{categoryItems.map((item) => <ItemRow key={item.id} item={item} shoppingMode={shoppingMode} online={online} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>)}{omitted.length > 0 && <div className="mt-2"><h3 className="sticky top-[5.5rem] z-10 border-b border-app-border bg-app-bg/95 px-1 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-app-text-muted backdrop-blur">Omitidos por ahora</h3>{omitted.map((item) => <ItemRow key={item.id} item={item} shoppingMode={shoppingMode} online={online} isPurchasing={purchasingId === item.id} onInfo={setDetailItem} onStatus={(status) => void changeStatus(item, status)} onDelete={deleteItem} onEdit={(entry) => setSheet({ mode: "edit", item: entry })} />)}</div>}</div></>}</section>
     {pending.length > 0 && <button onClick={() => void finish()} disabled={busy} className={`mt-5 flex w-full items-center justify-center gap-2 rounded-lg border-2 border-app-primary px-4 py-3 text-sm font-bold uppercase tracking-[0.12em] text-app-primary hover:bg-app-primary-strong hover:text-app-on-strong disabled:opacity-50 ${shoppingMode ? "mb-32" : ""}`}><Check size={18} /> Terminé el mandado</button>}
     {shoppingMode && <div aria-hidden="true" className="h-28" />}
-    {shoppingMode && <ShoppingModeFooter completed={Math.max(0, shoppingSessionTotal - pending.length - omitted.length)} total={shoppingSessionTotal} undo={shoppingUndo} online={online} onUndo={() => void undoShoppingChange()} onExit={() => setShoppingMode(false)} />}
+    {shoppingMode && <ShoppingModeFooter completed={shoppingSessionCompleted} total={shoppingSessionTotal} undo={shoppingUndo} online={online} onUndo={() => void undoShoppingChange()} onExit={() => setShoppingMode(false)} />}
     {sheet && <ItemSheet mode={sheet.mode} item={sheet.item} existingItems={items.map(({ name, status }) => ({ name, status }))} busy={busy} voiceText={voiceText} voiceSessionId={voiceSessionId} voiceRecording={voiceRecording} onClose={closeInputSheet} onSave={saveItems} />}
     {detailItem && <ItemDetails item={detailItem} onClose={() => setDetailItem(null)} onEdit={() => { setDetailItem(null); setSheet({ mode: "edit", item: detailItem }); }} onStatus={(status) => { void changeStatus(detailItem, status); setDetailItem(null); }} />}
   </div>;

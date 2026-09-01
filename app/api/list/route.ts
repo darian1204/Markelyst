@@ -21,8 +21,9 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: "Sesión no disponible." }, { status: 401 });
   const household = await getHousehold(user.id);
   if (!household) return NextResponse.json({ error: "Primero configura tu casa." }, { status: 400 });
-  const body = await request.json() as { action?: "complete" | "reuse"; listId?: string; sourceListId?: string };
-  const targetId = body.listId ?? body.sourceListId;
+  const body = await request.json().catch(() => null) as { action?: "complete" | "reuse"; listId?: string; sourceListId?: string } | null;
+  if (!body || (body.action !== "complete" && body.action !== "reuse")) return NextResponse.json({ error: "Acción inválida." }, { status: 400 });
+  const targetId = body.action === "reuse" ? body.sourceListId : body.listId;
   if (!targetId) return NextResponse.json({ error: "Lista no especificada." }, { status: 400 });
   if (await getListHouseholdId(targetId) !== household.id) return NextResponse.json({ error: "Lista no disponible." }, { status: 403 });
   if (body.action === "reuse") return NextResponse.json({ list: await reuseList(targetId, household.id, user.id) });

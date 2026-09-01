@@ -19,18 +19,8 @@ export const ACTIVE_HOUSEHOLD_COOKIE = "markelyst-active-household";
 
 type SupabaseClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
-const CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 const HISTORY_SUMMARY_CACHE_MS = 24 * 60 * 60 * 1000;
-let cleanupStartedAt = 0;
-let cleanupPromise: Promise<void> | null = null;
 const historySummaryCache = new Map<string, { expiresAt: number; data: HistorySummaryData }>();
-
-async function cleanupOldData(supabase: SupabaseClient) {
-  const now = Date.now();
-  if (cleanupPromise || now - cleanupStartedAt < CLEANUP_INTERVAL_MS) return;
-  cleanupStartedAt = now;
-  cleanupPromise = Promise.resolve(supabase.rpc("cleanup_old_shopping_data")).then(() => undefined).catch(() => undefined).finally(() => { cleanupPromise = null; });
-}
 
 async function profilesById(supabase: SupabaseClient, ids: (string | null | undefined)[]) {
   const uniqueIds = [...new Set(ids.filter((id): id is string => Boolean(id)))];
@@ -66,7 +56,6 @@ function itemWithProfileMap(row: ShoppingItem, profiles: Map<string, Profile>) {
 
 export async function getHouseholds(userId: string): Promise<Household[]> {
   const supabase = await createSupabaseServerClient();
-  void cleanupOldData(supabase);
   const { data, error } = await supabase.from("household_members").select("households(id, name, access_code, owner_id, created_at), created_at").eq("user_id", userId).order("created_at");
   if (error) throw error;
   return (data ?? []).flatMap((entry) => {
@@ -76,8 +65,8 @@ export async function getHouseholds(userId: string): Promise<Household[]> {
   });
 }
 
-export async function getHousehold(userId: string, preferredHouseholdId?: string): Promise<Household | null> {
-  const households = await getHouseholds(userId);
+export async function getHousehold(userId: string, preferredHouseholdId?: string, availableHouseholds?: Household[]): Promise<Household | null> {
+  const households = availableHouseholds ?? await getHouseholds(userId);
   let requestedId = preferredHouseholdId;
   if (!requestedId) {
     try { requestedId = (await cookies()).get(ACTIVE_HOUSEHOLD_COOKIE)?.value; } catch { /* fuera de una request de Next */ }
