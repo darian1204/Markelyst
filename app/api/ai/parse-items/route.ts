@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { findProductAliases, getHousehold, getReplenishmentPreferences, listPurchaseHistory, searchHouseholdProducts } from "@/lib/data";
 import { getSessionUser } from "@/lib/server/auth";
 import { parseItemsWithAi, isAiEnabled } from "@/lib/server/openai";
-import { cleanCapturedProductName, combineProductNotes, estimateProductConfidence, extractExplicitProductDetails, extractVariantNote, inferProductDetails, normalizeProductName, parseLocalProducts, shouldUseAiForProductText, splitProductText } from "@/lib/product-utils";
+import { cleanCapturedProductName, combineProductNotes, estimateProductConfidence, extractExplicitProductDetails, extractVariantNote, inferProductDetails, normalizeProductName, parseLocalProducts, searchGlobalProductCatalog, shouldUseAiForProductText, splitProductText } from "@/lib/product-utils";
 import type { AiItem, AliasSuggestion, HouseholdProduct, ItemDraft } from "@/lib/types";
 import { buildPreviousPurchaseDrafts, buildReplenishmentSuggestions, classifyRoutineReplenishmentRequest } from "@/lib/replenishment";
 
@@ -67,9 +67,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ items: routine, needs_review: true, used_ai: false, message: routine.length ? "Preparé un borrador usando compras reales de tu casa. Revísalo antes de agregar." : "Todavía no hay suficiente historial para saber qué es “lo de siempre” sin adivinar.", alias_suggestions: [] } satisfies { items: AiItem[]; needs_review: boolean; used_ai: boolean; message: string; alias_suggestions: AliasSuggestion[] });
     }
     const catalogByEntry = await Promise.all(sourceEntries.map(async (entry) => {
-      if (!household) return null;
-      try { return (await searchHouseholdProducts(household.id, cleanCapturedProductName(entry))).at(0) ?? null; }
-      catch { return null; }
+      const cleanedEntry = cleanCapturedProductName(entry);
+      if (household) {
+        try {
+          const householdProduct = (await searchHouseholdProducts(household.id, cleanedEntry)).at(0);
+          if (householdProduct) return householdProduct;
+        } catch { /* continúa con el catálogo general y el fallback local */ }
+      }
+      return searchGlobalProductCatalog(cleanedEntry).at(0) ?? null;
     }));
     const catalogItems = sourceEntries.map((entry, index) => catalogByEntry[index] ? fromCatalog(entry, catalogByEntry[index] as HouseholdProduct) : toAiItem(parseLocalProducts(entry)[0] ?? { name: cleanCapturedProductName(entry), ...inferProductDetails(entry) }));
     const allCatalogMatched = catalogByEntry.length > 0 && catalogByEntry.every(Boolean);

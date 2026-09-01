@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanCapturedProductName, extractExplicitProductDetails, extractVariantNote, parseLocalProducts, shouldUseAiForProductText, splitProductText } from "../lib/product-utils.ts";
+import { cleanCapturedProductName, extractExplicitProductDetails, extractVariantNote, parseLocalProducts, searchGlobalProductCatalog, shouldUseAiForProductText, splitProductText } from "../lib/product-utils.ts";
 
 test("separa productos por comas, y y punto y coma", () => {
   assert.deepEqual(splitProductText("leche, tortillas y jabón; agua"), ["leche", "tortillas", "jabón", "agua"]);
@@ -26,4 +26,18 @@ test("entiende frases humanas con cantidad, prefijo y variante", () => {
   assert.equal(cleanCapturedProductName("comprar coca"), "Coca");
   assert.deepEqual(extractExplicitProductDetails("3 litros de coca"), { quantity: "3", unit: "litro" });
   assert.equal(extractVariantNote("chips moradas", "Papitas Chips", "chips"), "moradas");
+});
+
+test("ofrece un catálogo general útil aunque la casa no tenga historial", () => {
+  const [coca] = searchGlobalProductCatalog("coca");
+  assert.equal(coca.canonical_name, "Coca-Cola");
+  assert.equal(coca.default_category, "bebidas");
+  assert.equal(coca.default_unit, "litro");
+  assert.equal(searchGlobalProductCatalog("papel baño")[0]?.canonical_name, "Papel de baño");
+});
+
+test("entiende cantidades escritas y frases de necesidad", () => {
+  assert.deepEqual(extractExplicitProductDetails("tres botellas de agua"), { quantity: "3", unit: "botella" });
+  assert.equal(cleanCapturedProductName("me hace falta papel de baño"), "Papel de baño");
+  assert.equal(parseLocalProducts("unas tortillas")[0]?.quantity, "1");
 });
