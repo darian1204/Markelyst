@@ -28,7 +28,7 @@ begin
 end
 $sql$;
 
-revoke all on function public.handle_new_user() from public, anon;
+revoke all on function public.handle_new_user() from public, anon, authenticated;
 revoke all on function public.is_household_member(uuid) from public, anon;
 revoke all on function public.is_household_owner(uuid) from public, anon;
 revoke all on function public.is_same_household_user(uuid) from public, anon;
