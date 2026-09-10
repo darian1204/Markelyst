@@ -10,7 +10,6 @@ import { BackupActions } from "@/components/backup-actions";
 import { clearErrorLog, readErrorLog } from "@/lib/error-log";
 import { downloadText } from "@/lib/export-utils";
 import { categoryLabels } from "@/lib/types";
-import { PricePreferences } from "@/components/price-preferences";
 
 const themeOptions: { value: Theme; label: string; description: string; icon: typeof Sun }[] = [
   { value: "light", label: "Claro", description: "Cálido y natural", icon: Sun },
@@ -141,8 +140,6 @@ export function SettingsPage() {
           ))}
         </div>
       </section>
-
-      <PricePreferences />
 
       <section className="mt-8 border-y border-app-border py-7">
         <h2 className="font-bold text-app-text">Casa compartida</h2>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { Calculator, ClipboardList, History, LogOut, Moon, MoreVertical, RefreshCw, Settings, Sparkles, Sun, X } from "lucide-react";
+import { ClipboardList, History, LogOut, Moon, MoreVertical, RefreshCw, Settings, Sparkles, Sun, X } from "lucide-react";
 import { useState } from "react";
 import { signOut as signOutApi } from "@/lib/api";
 import { useApp } from "@/components/app-providers";
@@ -12,14 +12,12 @@ import FloatingNavigation from "@/components/rareui/FloatingNavigation/FloatingN
 
 const links = [
   { href: "/casa/mandado", label: "Mi mandado", icon: ClipboardList },
-  { href: "/casa/presupuesto", label: "Presupuesto", icon: Calculator },
   { href: "/casa/historial", label: "Historial", icon: History },
   { href: "/casa/configuracion", label: "Configuración", icon: Settings },
 ];
 
 const floatingNavigationItems = [
   { id: "/casa/mandado", label: "Lista", icon: <ClipboardList size={20} /> },
-  { id: "/casa/presupuesto", label: "Presupuesto", icon: <Calculator size={20} /> },
   { id: "/casa/historial", label: "Historial", icon: <History size={20} /> },
   { id: "/casa/configuracion", label: "Configuración", icon: <Settings size={20} /> },
 ];

@@ -51,7 +51,6 @@ create table if not exists public.shopping_items (
   category text not null check (category in ('frutas_y_verduras', 'lacteos', 'carnes', 'despensa', 'bebidas', 'limpieza', 'higiene', 'otros')),
   note text not null default '',
   status text not null default 'pending' check (status in ('pending', 'purchased', 'omitted')),
-  is_purchased boolean not null default false,
   added_by uuid not null references public.profiles(id) on delete restrict,
   purchased_by uuid references public.profiles(id) on delete set null,
   created_at timestamptz not null default now(),
@@ -63,18 +62,6 @@ create unique index if not exists one_active_list_per_household
   on public.shopping_lists(household_id) where status = 'active';
 create index if not exists shopping_lists_household_status
   on public.shopping_lists(household_id, status, completed_at desc);
-create index if not exists shopping_items_list_created
-  on public.shopping_items(shopping_list_id, is_purchased, created_at);
-create index if not exists shopping_items_purchased_at
-  on public.shopping_items(purchased_at desc) where is_purchased = true;
-
--- Compatibilidad con proyectos que ya tenían la tabla antes de agregar estados.
-alter table public.shopping_items add column if not exists status text;
-update public.shopping_items set status = case when is_purchased then 'purchased' else 'pending' end where status is null;
-alter table public.shopping_items alter column status set default 'pending';
-alter table public.shopping_items alter column status set not null;
-alter table public.shopping_items drop constraint if exists shopping_items_status_check;
-alter table public.shopping_items add constraint shopping_items_status_check check (status in ('pending', 'purchased', 'omitted'));
 create index if not exists shopping_items_list_status_created
   on public.shopping_items(shopping_list_id, status, created_at);
 
@@ -105,23 +92,6 @@ alter table public.product_aliases alter column normalized_name set not null;
 create index if not exists product_aliases_household_alias on public.product_aliases(household_id, alias);
 create index if not exists product_aliases_household_normalized on public.product_aliases(household_id, normalized_name, usage_count desc, last_used_at desc);
 
--- Precios por hogar: se guardan snapshots para no depender de una consulta externa
--- cada vez que se abre la lista y para poder mostrar tendencias históricas.
-create table if not exists public.household_product_preferences (
-  id uuid primary key default gen_random_uuid(),
-  household_id uuid not null references public.households(id) on delete cascade,
-  normalized_name text not null,
-  canonical_name text not null,
-  preferred_brand text,
-  preferred_retailer text check (preferred_retailer in ('walmart', 'alsuper')),
-  preferred_package_quantity numeric,
-  preferred_package_unit text,
-  excluded_brands text[] not null default '{}',
-  created_by uuid not null references public.profiles(id) on delete cascade,
-  updated_at timestamptz not null default now(),
-  unique (household_id, normalized_name)
-);
-
 create table if not exists public.household_replenishment_preferences (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
@@ -134,67 +104,25 @@ create table if not exists public.household_replenishment_preferences (
   updated_at timestamptz not null default now(),
   unique (household_id, normalized_name)
 );
-
-create table if not exists public.shopping_price_snapshots (
-  id uuid primary key default gen_random_uuid(),
-  household_id uuid not null references public.households(id) on delete cascade,
-  normalized_product_name text not null,
-  retailer text not null check (retailer in ('walmart', 'alsuper')),
-  source_url text not null,
-  title text not null,
-  brand text,
-  package_quantity numeric,
-  package_unit text,
-  price numeric(10, 2) not null check (price >= 0),
-  promo_price numeric(10, 2) check (promo_price is null or promo_price >= 0),
-  availability text not null default 'unknown' check (availability in ('available', 'unavailable', 'unknown')),
-  captured_at timestamptz not null default now(),
-  confidence numeric(4, 3) not null default 0 check (confidence >= 0 and confidence <= 1)
-);
-
-create table if not exists public.shopping_estimates (
-  id uuid primary key default gen_random_uuid(),
-  household_id uuid not null references public.households(id) on delete cascade,
-  shopping_list_id uuid not null references public.shopping_lists(id) on delete cascade,
-  status text not null check (status in ('ready', 'partial', 'unavailable')),
-  minimum_total numeric(10, 2),
-  estimated_total numeric(10, 2),
-  maximum_total numeric(10, 2),
-  priced_items integer not null default 0,
-  total_items integer not null default 0,
-  currency text not null default 'MXN' check (currency = 'MXN'),
-  created_at timestamptz not null default now(),
-  expires_at timestamptz not null
-);
-
-create table if not exists public.shopping_estimate_items (
-  id uuid primary key default gen_random_uuid(),
-  estimate_id uuid not null references public.shopping_estimates(id) on delete cascade,
-  shopping_item_id uuid not null references public.shopping_items(id) on delete cascade,
-  retailer text check (retailer in ('walmart', 'alsuper')),
-  matched_title text,
-  source_url text,
-  unit_price numeric(10, 2),
-  line_total numeric(10, 2),
-  price_per_base_unit numeric(10, 4),
-  captured_at timestamptz,
-  confidence numeric(4, 3) not null default 0 check (confidence >= 0 and confidence <= 1),
-  status text not null check (status in ('priced', 'unavailable', 'not_found')),
-  history_average_30d numeric(10, 2),
-  history_min_30d numeric(10, 2),
-  unique (estimate_id, shopping_item_id)
-);
-
-create index if not exists household_product_preferences_lookup
-  on public.household_product_preferences(household_id, normalized_name);
 create index if not exists household_replenishment_preferences_lookup
   on public.household_replenishment_preferences(household_id, normalized_name);
-create index if not exists shopping_price_snapshots_lookup
-  on public.shopping_price_snapshots(household_id, normalized_product_name, captured_at desc);
-create index if not exists shopping_estimates_list_created
-  on public.shopping_estimates(shopping_list_id, created_at desc);
-create index if not exists shopping_estimate_items_estimate
-  on public.shopping_estimate_items(estimate_id, status);
+
+create index if not exists household_members_user_id_idx
+  on public.household_members(user_id);
+create index if not exists households_owner_id_idx
+  on public.households(owner_id);
+create index if not exists household_replenishment_preferences_created_by_idx
+  on public.household_replenishment_preferences(created_by);
+create index if not exists product_aliases_created_by_idx
+  on public.product_aliases(created_by);
+create index if not exists shopping_items_added_by_idx
+  on public.shopping_items(added_by);
+create index if not exists shopping_items_purchased_by_idx
+  on public.shopping_items(purchased_by);
+create index if not exists shopping_lists_created_by_idx
+  on public.shopping_lists(created_by);
+create index if not exists shopping_lists_completed_by_idx
+  on public.shopping_lists(completed_by);
 
 -- La aplicación permite varias casas por cuenta; elimina la restricción del MVP anterior.
 drop index if exists public.one_household_per_user;
@@ -218,7 +146,7 @@ alter table public.profiles alter column email set not null;
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
-security definer set search_path = public
+security definer set search_path = ''
 as $$
 begin
   insert into public.profiles (id, email, display_name)
@@ -240,7 +168,7 @@ create trigger on_auth_user_created
 -- Estas funciones leen household_members sin quedar atrapadas por RLS recursivo.
 create or replace function public.is_household_member(target_household_id uuid)
 returns boolean
-language sql stable security definer set search_path = public
+language sql stable security definer set search_path = ''
 as $$
   select exists (
     select 1 from public.household_members
@@ -250,7 +178,7 @@ $$;
 
 create or replace function public.is_household_owner(target_household_id uuid)
 returns boolean
-language sql stable security definer set search_path = public
+language sql stable security definer set search_path = ''
 as $$
   select exists (
     select 1 from public.households
@@ -260,7 +188,7 @@ $$;
 
 create or replace function public.is_same_household_user(target_user_id uuid)
 returns boolean
-language sql stable security definer set search_path = public
+language sql stable security definer set search_path = ''
 as $$
   select exists (
     select 1
@@ -272,7 +200,7 @@ $$;
 
 create or replace function public.is_list_member(target_list_id uuid)
 returns boolean
-language sql stable security definer set search_path = public
+language sql stable security definer set search_path = ''
 as $$
   select exists (
     select 1 from public.shopping_lists
@@ -283,7 +211,7 @@ $$;
 -- Cada usuario puede crear o unirse a varias casas. La operación es atómica.
 create or replace function public.create_household(p_name text default 'Mi casa')
 returns public.households
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = ''
 as $$
 declare
   result public.households;
@@ -313,14 +241,14 @@ grant execute on function public.create_household(text) to authenticated;
 -- Compatibilidad con clientes antiguos: ahora también crea casas adicionales.
 create or replace function public.create_main_household()
 returns public.households
-language sql security definer set search_path = public
+language sql security definer set search_path = ''
 as $$ select public.create_household('Mi casa'); $$;
 
 grant execute on function public.create_main_household() to authenticated;
 
 create or replace function public.regenerate_household_access_code(p_household_id uuid)
 returns public.households
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = ''
 as $$
 declare
   result public.households;
@@ -341,7 +269,7 @@ grant execute on function public.regenerate_household_access_code(uuid) to authe
 
 create or replace function public.join_household_by_code(p_access_code text)
 returns public.households
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = ''
 as $$
 declare
   result public.households;
@@ -361,7 +289,7 @@ $$;
 -- se configura una sola vez con supabase/cleanup.sql.
 create or replace function public.cleanup_old_shopping_data()
 returns void
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = ''
 as $$
 begin
   -- Los pendientes y omitidos que nunca se compraron no deben quedarse en la casa
@@ -385,11 +313,7 @@ alter table public.household_members enable row level security;
 alter table public.shopping_lists enable row level security;
 alter table public.shopping_items enable row level security;
 alter table public.product_aliases enable row level security;
-alter table public.household_product_preferences enable row level security;
 alter table public.household_replenishment_preferences enable row level security;
-alter table public.shopping_price_snapshots enable row level security;
-alter table public.shopping_estimates enable row level security;
-alter table public.shopping_estimate_items enable row level security;
 
 drop policy if exists profiles_select on public.profiles;
 create policy profiles_select on public.profiles for select to authenticated
@@ -445,19 +369,6 @@ drop policy if exists product_aliases_delete on public.product_aliases;
 create policy product_aliases_delete on public.product_aliases for delete to authenticated
   using (public.is_household_member(household_id));
 
-drop policy if exists household_product_preferences_select on public.household_product_preferences;
-create policy household_product_preferences_select on public.household_product_preferences for select to authenticated
-  using (public.is_household_member(household_id));
-drop policy if exists household_product_preferences_insert on public.household_product_preferences;
-create policy household_product_preferences_insert on public.household_product_preferences for insert to authenticated
-  with check (created_by = auth.uid() and public.is_household_member(household_id));
-drop policy if exists household_product_preferences_update on public.household_product_preferences;
-create policy household_product_preferences_update on public.household_product_preferences for update to authenticated
-  using (public.is_household_member(household_id)) with check (public.is_household_member(household_id));
-drop policy if exists household_product_preferences_delete on public.household_product_preferences;
-create policy household_product_preferences_delete on public.household_product_preferences for delete to authenticated
-  using (public.is_household_member(household_id));
-
 drop policy if exists household_replenishment_preferences_select on public.household_replenishment_preferences;
 create policy household_replenishment_preferences_select on public.household_replenishment_preferences for select to authenticated
   using (public.is_household_member(household_id));
@@ -468,26 +379,32 @@ drop policy if exists household_replenishment_preferences_update on public.house
 create policy household_replenishment_preferences_update on public.household_replenishment_preferences for update to authenticated
   using (public.is_household_member(household_id)) with check (public.is_household_member(household_id));
 
-drop policy if exists shopping_price_snapshots_select on public.shopping_price_snapshots;
-create policy shopping_price_snapshots_select on public.shopping_price_snapshots for select to authenticated
-  using (public.is_household_member(household_id));
-drop policy if exists shopping_price_snapshots_insert on public.shopping_price_snapshots;
-create policy shopping_price_snapshots_insert on public.shopping_price_snapshots for insert to authenticated
-  with check (public.is_household_member(household_id));
+-- Las funciones SECURITY DEFINER no deben quedar expuestas por el rol PUBLIC.
+revoke all on function public.handle_new_user() from public, anon;
+revoke all on function public.is_household_member(uuid) from public, anon;
+revoke all on function public.is_household_owner(uuid) from public, anon;
+revoke all on function public.is_same_household_user(uuid) from public, anon;
+revoke all on function public.is_list_member(uuid) from public, anon;
+revoke all on function public.create_household(text) from public, anon;
+revoke all on function public.create_main_household() from public, anon;
+revoke all on function public.join_household_by_code(text) from public, anon;
+revoke all on function public.regenerate_household_access_code(uuid) from public, anon;
+revoke all on function public.cleanup_old_shopping_data() from public, anon, authenticated;
 
-drop policy if exists shopping_estimates_select on public.shopping_estimates;
-create policy shopping_estimates_select on public.shopping_estimates for select to authenticated
-  using (public.is_household_member(household_id));
-drop policy if exists shopping_estimates_insert on public.shopping_estimates;
-create policy shopping_estimates_insert on public.shopping_estimates for insert to authenticated
-  with check (public.is_household_member(household_id));
+-- Algunas bases antiguas tenían este helper adicional expuesto; si existe, también se cierra.
+do $sql$
+begin
+  if to_regprocedure('public.rls_auto_enable()') is not null then
+    execute $command$alter function public.rls_auto_enable() set search_path = ''$command$;
+    execute $command$revoke all on function public.rls_auto_enable() from public, anon, authenticated$command$;
+  end if;
+end
+$sql$;
 
-drop policy if exists shopping_estimate_items_select on public.shopping_estimate_items;
-create policy shopping_estimate_items_select on public.shopping_estimate_items for select to authenticated
-  using (exists (select 1 from public.shopping_estimates where id = estimate_id and public.is_household_member(household_id)));
-drop policy if exists shopping_estimate_items_insert on public.shopping_estimate_items;
-create policy shopping_estimate_items_insert on public.shopping_estimate_items for insert to authenticated
-  with check (exists (select 1 from public.shopping_estimates where id = estimate_id and public.is_household_member(household_id)));
+grant execute on function public.is_household_member(uuid) to authenticated;
+grant execute on function public.is_household_owner(uuid) to authenticated;
+grant execute on function public.is_same_household_user(uuid) to authenticated;
+grant execute on function public.is_list_member(uuid) to authenticated;
 
 grant select, update on public.profiles to authenticated;
 grant select, update on public.households to authenticated;
@@ -495,11 +412,7 @@ grant select on public.household_members to authenticated;
 grant select, insert, update on public.shopping_lists to authenticated;
 grant select, insert, update, delete on public.shopping_items to authenticated;
 grant select, insert, update, delete on public.product_aliases to authenticated;
-grant select, insert, update, delete on public.household_product_preferences to authenticated;
 grant select, insert, update on public.household_replenishment_preferences to authenticated;
-grant select, insert on public.shopping_price_snapshots to authenticated;
-grant select, insert on public.shopping_estimates to authenticated;
-grant select, insert on public.shopping_estimate_items to authenticated;
 grant execute on function public.create_main_household() to authenticated;
 grant execute on function public.join_household_by_code(text) to authenticated;
 grant execute on function public.create_household(text) to authenticated;

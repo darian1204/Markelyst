@@ -6,7 +6,7 @@ drop index if exists public.one_household_per_user;
 
 create or replace function public.create_household(p_name text default 'Mi casa')
 returns public.households
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = ''
 as $$
 declare
   result public.households;
@@ -30,14 +30,14 @@ grant execute on function public.create_household(text) to authenticated;
 
 create or replace function public.create_main_household()
 returns public.households
-language sql security definer set search_path = public
+language sql security definer set search_path = ''
 as $$ select public.create_household('Mi casa'); $$;
 
 grant execute on function public.create_main_household() to authenticated;
 
 create or replace function public.regenerate_household_access_code(p_household_id uuid)
 returns public.households
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = ''
 as $$
 declare
   result public.households;
@@ -55,6 +55,10 @@ end;
 $$;
 
 grant execute on function public.regenerate_household_access_code(uuid) to authenticated;
+
+revoke all on function public.create_household(text) from public, anon;
+revoke all on function public.create_main_household() from public, anon;
+revoke all on function public.regenerate_household_access_code(uuid) from public, anon;
 
 drop policy if exists households_update on public.households;
 create policy households_update on public.households for update to authenticated

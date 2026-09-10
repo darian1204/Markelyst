@@ -3,7 +3,7 @@
 
 create or replace function public.create_main_household()
 returns public.households
-language plpgsql security definer set search_path = public
+language plpgsql security definer set search_path = ''
 as $$
 declare
   result public.households;
@@ -26,3 +26,4 @@ end;
 $$;
 
 grant execute on function public.create_main_household() to authenticated;
+revoke all on function public.create_main_household() from public, anon;

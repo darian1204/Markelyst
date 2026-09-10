@@ -130,17 +130,6 @@ El resumen no se ejecuta constantemente: se solicita manualmente y se conserva e
 
 La app puede transcribir una frase de compra desde el navegador y pasarla por el mismo flujo de interpretación. La voz no agrega productos por sí sola: termina en la misma revisión y confirmación que el texto.
 
-### 8. Presupuesto híbrido con IA y fuentes reales
-
-El módulo de Presupuesto combina:
-
-- precios actuales de Walmart y Alsuper mediante Firecrawl;
-- snapshots recientes guardados;
-- preferencias de marca, tienda y presentación;
-- historial de precios de la casa.
-
-La app conserva la fuente, fecha, confianza y estado de cada coincidencia. Si una búsqueda falla, muestra el histórico disponible en vez de inventar un precio.
-
 ## Flujo de IA
 
 ```text
@@ -204,7 +193,6 @@ Cada casa tiene un token privado independiente que se puede copiar o regenerar. 
 - Alta manual, captura por voz y captura inteligente de varias líneas.
 - Categorías ordenables según el recorrido del supermercado.
 - Temas claro, oscuro y minimalista.
-- Presupuesto mínimo, estimado y máximo.
 - Exportación de lista, historial y respaldo JSON.
 - Modo offline de consulta con bloqueo de cambios peligrosos.
 - Manifest PWA y atajo NFC.
@@ -217,7 +205,7 @@ Cada casa tiene un token privado independiente que se puede copiar o regenerar. 
 | `components/` | Interfaz, flujos de revisión y estado cliente. |
 | `lib/api.ts` | Cliente HTTP tipado usado por la interfaz. |
 | `lib/data.ts` | Operaciones de dominio sobre Supabase/PostgreSQL. |
-| `lib/server/` | Auth, OpenAI, precios y validaciones del servidor. |
+| `lib/server/` | Auth, OpenAI y validaciones del servidor. |
 | `supabase/schema.sql` | Tablas, RPC, índices, triggers y RLS. |
 | `tests/` | Pruebas de schemas, parsing y reposición. |
 
@@ -229,7 +217,6 @@ app/api/ai/history-summary/route.ts                Resumen del historial
 app/api/ai/history-cleanup/route.ts                Revisión de calidad
 app/api/ai/realtime-transcription-token/route.ts   Voz
 app/api/shopping/replenishment/route.ts            Reposición explicable
-app/api/shopping/estimate/route.ts                 Presupuesto y precios
 ```
 
 ## Puesta en marcha
@@ -239,7 +226,6 @@ app/api/shopping/estimate/route.ts                 Presupuesto y precios
 - Node.js 20.9 o posterior.
 - Un proyecto de Supabase.
 - Opcional: una clave de OpenAI para las funciones de IA.
-- Opcional: `FIRECRAWL_API_KEY` para precios actuales.
 
 ### Instalación
 
@@ -264,9 +250,9 @@ Para una base existente, ejecuta una vez las migraciones que correspondan:
 
 ```text
 supabase/product-aliases.sql
-supabase/shopping-prices.sql
 supabase/replenishment-preferences.sql
 supabase/multi-households.sql
+supabase/retire-price-prediction.sql  # solo si retiras el subsistema de precios
 ```
 
 `multi-households.sql` no borra la casa ni los datos actuales; habilita casas adicionales, selector de casa y tokens privados regenerables.
@@ -281,7 +267,6 @@ OPENAI_API_KEY=
 OPENAI_MODEL=gpt-5-nano
 AI_FEATURES_ENABLED=true
 
-FIRECRAWL_API_KEY=
 ```
 
 La app conserva fallback local cuando la IA está desactivada, la clave no existe o la red falla. Nunca subas `.env.local` ni una service-role key al repositorio.
@@ -314,13 +299,13 @@ Antes de publicar, comprueba manualmente:
 ## Estructura del proyecto
 
 ```text
-app/api/              API de auth, casas, listas, IA y precios
+app/api/              API de auth, casas, listas e IA
 components/           UI, navegación y flujos de revisión
 lib/api.ts            Cliente fetch tipado
 lib/data.ts           Operaciones de dominio sobre PostgreSQL
-lib/server/           Auth, OpenAI, precios y validaciones
+lib/server/           Auth, OpenAI y validaciones
 supabase/schema.sql   Tablas, RPC, triggers, RLS e índices
-supabase/*.sql        Migraciones de catálogo, precios y multi-casa
+supabase/*.sql        Migraciones de catálogo, reposición, estado y multi-casa
 tests/                Pruebas unitarias de IA y reposición
 ```
 

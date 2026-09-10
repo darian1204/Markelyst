@@ -1,4 +1,4 @@
-import type { AiParseResponse, AliasSuggestion, AuthUser, Household, HouseholdMember, HistoryCleanupResponse, HistorySummaryResponse, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ReplenishmentResponse, ShoppingItem, ShoppingList, ItemCategory, HouseholdProduct, HouseholdProductInput, HouseholdProductPreference, HouseholdProductPreferenceInput, ShoppingEstimate, PriceSnapshot } from "./types";
+import type { AiParseResponse, AliasSuggestion, AuthUser, Household, HouseholdMember, HistoryCleanupResponse, HistorySummaryResponse, ItemDraft, PurchaseHistoryItem, PurchaseStatus, ReplenishmentResponse, ShoppingItem, ShoppingList, ItemCategory, HouseholdProduct, HouseholdProductInput } from "./types";
 import { recordClientError } from "./error-log";
 
 async function request<T>(url: string, options?: RequestInit, timeoutMs = 12_000): Promise<T> {
@@ -114,24 +114,4 @@ export async function updateReplenishmentPreference(action: "disable" | "snooze"
 
 export async function getHistoryCleanupSuggestions() {
   return request<HistoryCleanupResponse>("/api/ai/history-cleanup", { method: "POST" }, 25_000);
-}
-
-export async function getPricePreferences() {
-  return (await request<{ preferences: HouseholdProductPreference[] }>("/api/household/preferences")).preferences;
-}
-
-export async function savePricePreference(input: HouseholdProductPreferenceInput) {
-  return (await request<{ preference: HouseholdProductPreference }>("/api/household/preferences", { method: "POST", body: JSON.stringify(input) })).preference;
-}
-
-export async function deletePricePreference(id: string) {
-  await request(`/api/household/preferences?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-}
-
-export async function estimateShoppingList(listId: string, refresh = false) {
-  return request<ShoppingEstimate>("/api/shopping/estimate", { method: "POST", body: JSON.stringify({ listId, refresh }) }, 60_000);
-}
-
-export async function getPriceHistory(product: string, days = 30) {
-  return (await request<{ snapshots: PriceSnapshot[] }>(`/api/shopping/price-history?product=${encodeURIComponent(product)}&days=${days}`)).snapshots;
 }

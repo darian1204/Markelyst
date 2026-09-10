@@ -62,88 +62,6 @@ export type HouseholdProductInput = {
   note: string;
 };
 
-export type PriceRetailer = "walmart" | "alsuper";
-
-export type HouseholdProductPreference = {
-  id: string;
-  household_id: string;
-  normalized_name: string;
-  canonical_name: string;
-  preferred_brand: string | null;
-  preferred_retailer: PriceRetailer | null;
-  preferred_package_quantity: number | null;
-  preferred_package_unit: string | null;
-  excluded_brands: string[];
-  created_by: string;
-  updated_at: string;
-};
-
-export type HouseholdProductPreferenceInput = {
-  canonical_name: string;
-  preferred_brand: string;
-  preferred_retailer: PriceRetailer | "";
-  preferred_package_quantity: number | null;
-  preferred_package_unit: string;
-  excluded_brands: string[];
-};
-
-export type PriceSnapshot = {
-  id: string;
-  household_id: string;
-  normalized_product_name: string;
-  retailer: PriceRetailer;
-  source_url: string;
-  title: string;
-  brand: string | null;
-  package_quantity: number | null;
-  package_unit: string | null;
-  price: number;
-  promo_price: number | null;
-  availability: "available" | "unavailable" | "unknown";
-  captured_at: string;
-  confidence: number;
-};
-
-export type PriceSnapshotInput = Omit<PriceSnapshot, "id" | "household_id" | "captured_at"> & { captured_at?: string };
-
-export type ShoppingEstimateItem = {
-  id: string;
-  shopping_item_id: string;
-  retailer: PriceRetailer | null;
-  matched_title: string | null;
-  source_url: string | null;
-  unit_price: number | null;
-  line_total: number | null;
-  price_per_base_unit: number | null;
-  captured_at: string | null;
-  confidence: number;
-  status: "priced" | "unavailable" | "not_found";
-  history_average_30d: number | null;
-  history_min_30d: number | null;
-  shopping_item?: Pick<ShoppingItem, "id" | "name" | "quantity" | "unit" | "category">;
-};
-
-export type ShoppingEstimate = {
-  id: string;
-  shopping_list_id: string;
-  status: "ready" | "partial" | "unavailable";
-  minimum_total: number | null;
-  estimated_total: number | null;
-  maximum_total: number | null;
-  priced_items: number;
-  total_items: number;
-  currency: "MXN";
-  created_at: string;
-  expires_at: string;
-  items: ShoppingEstimateItem[];
-  scenarios?: ShoppingBudgetScenario[];
-  message?: string;
-};
-
-export type ShoppingEstimateItemInput = Omit<ShoppingEstimateItem, "id" | "shopping_item" | "shopping_item_id"> & {
-  shopping_item_id: string;
-};
-
 export type AiParseResponse = {
   items: AiItem[];
   needs_review: boolean;
@@ -198,7 +116,6 @@ export type ShoppingItem = {
   category: ItemCategory;
   note: string | null;
   status: PurchaseStatus;
-  is_purchased: boolean;
   added_by: string;
   purchased_by: string | null;
   created_at: string;
@@ -254,15 +171,6 @@ export type HistoryCleanupResponse = {
   used_ai: boolean;
   generated_at: string;
   message?: string;
-};
-
-export type ShoppingBudgetScenario = {
-  id: "cheapest_split" | "walmart" | "alsuper";
-  label: string;
-  description: string;
-  total: number;
-  priced_items: number;
-  total_items: number;
 };
 
 export type ShoppingList = {
