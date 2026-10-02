@@ -1,0 +1,98 @@
+[
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.create_household()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/create_household. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.create_household ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.create_main_household()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/create_main_household. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.create_main_household ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.handle_new_user()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/handle_new_user. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.handle_new_user ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.is_household_member()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/is_household_member. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.is_household_member ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.is_household_owner()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/is_household_owner. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.is_household_owner ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.is_list_member()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/is_list_member. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.is_list_member ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.is_same_household_user()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/is_same_household_user. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.is_same_household_user ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.join_household_by_code()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/join_household_by_code. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.join_household_by_code ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.regenerate_household_access_code()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/regenerate_household_access_code. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.regenerate_household_access_code ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "ALTO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.rls_auto_enable()",
+    "hallazgo": "SECURITY DEFINER. Ejecutable por anon.",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/rls_auto_enable. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.rls_auto_enable ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "MEDIO",
+    "regla": "0028 anon_security_definer_function_executable",
+    "objeto": "public.cleanup_old_shopping_data()",
+    "hallazgo": "SECURITY DEFINER",
+    "significado": "Cualquiera puede llamarla en /rest/v1/rpc/cleanup_old_shopping_data. Si corre con permisos elevados y sin search_path fijo, es una puerta abierta que no aparece en ninguna documentación de tu app.",
+    "arreglo": "create or replace function public.cleanup_old_shopping_data ... set search_path = '';  -- y revoke execute from anon"
+  },
+  {
+    "severidad": "INFO",
+    "regla": "inventario_pii",
+    "objeto": "public.profiles",
+    "hallazgo": "Directa: email | Posible: display_name",
+    "significado": "Estas son las columnas a enmascarar ANTES de pegar cualquier dato en una IA.",
+    "arreglo": "Ver Consulta 3 y el protocolo de anonimización."
+  }
+]

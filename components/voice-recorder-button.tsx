@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle, Mic, Square } from "lucide-react";
 import { getRealtimeTranscriptionToken } from "@/lib/api";
 
-const MAX_RECORDING_MS = 60_000;
+const MAX_RECORDING_MS = 180_000;
 
 type VoiceRecorderButtonProps = {
   stopSignal?: number;

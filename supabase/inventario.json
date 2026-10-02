@@ -1,0 +1,123 @@
+[
+  {
+    "esquema": "public",
+    "tabla": "household_members",
+    "filas_aprox": 5,
+    "num_columnas": 4,
+    "llave_primaria": "household_id, user_id",
+    "relaciones": "household_id -> public.households(id) | user_id -> public.profiles(id) [SIN INDICE]",
+    "reglas": "CHECK ((role = ANY (ARRAY['owner'::text, 'member'::text])))",
+    "columnas": "household_id uuid NOT NULL | user_id uuid NOT NULL | role text NOT NULL | created_at timestamp with time zone NOT NULL =now()",
+    "banderas": "FK_SIN_INDICE + NOMBRE_DE_DESCARTE"
+  },
+  {
+    "esquema": "public",
+    "tabla": "household_product_preferences",
+    "filas_aprox": 1,
+    "num_columnas": 11,
+    "llave_primaria": "id",
+    "relaciones": "household_id -> public.households(id) | created_by -> public.profiles(id) [SIN INDICE]",
+    "reglas": "CHECK ((preferred_retailer = ANY (ARRAY['walmart'::text, 'alsuper'::text]))) | UNIQUE (household_id, normalized_name)",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | household_id uuid NOT NULL | normalized_name text NOT NULL | canonical_name text NOT NULL | preferred_brand text | preferred_retailer text | preferred_package_quantity numeric | preferred_package_unit text | excluded_brands text[] NOT NULL ='{}'::text[] | created_by uuid NOT NULL | updated_at timestamp with time zone NOT NULL =now()",
+    "banderas": "TIPO_SOSPECHOSO(preferred_package_unit(text)) + FK_SIN_INDICE + INDICE_DUPLICADO + NOMBRE_DE_DESCARTE"
+  },
+  {
+    "esquema": "public",
+    "tabla": "household_replenishment_preferences",
+    "filas_aprox": 2,
+    "num_columnas": 9,
+    "llave_primaria": "id",
+    "relaciones": "household_id -> public.households(id) | created_by -> public.profiles(id) [SIN INDICE]",
+    "reglas": "CHECK (((preferred_interval_days IS NULL) OR ((preferred_interval_days >= 2) AND (preferred_interval_days <= 365)))) | UNIQUE (household_id, normalized_name)",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | household_id uuid NOT NULL | normalized_name text NOT NULL | canonical_name text NOT NULL | enabled boolean NOT NULL =true | preferred_interval_days integer | snoozed_until timestamp with time zone | created_by uuid NOT NULL | updated_at timestamp with time zone NOT NULL =now()",
+    "banderas": "FK_SIN_INDICE + INDICE_DUPLICADO + NOMBRE_DE_DESCARTE"
+  },
+  {
+    "esquema": "public",
+    "tabla": "households",
+    "filas_aprox": 2,
+    "num_columnas": 5,
+    "llave_primaria": "id",
+    "relaciones": "owner_id -> public.profiles(id) [SIN INDICE]",
+    "reglas": "UNIQUE (access_code)",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | name text NOT NULL ='Mi casa'::text | access_code text NOT NULL | owner_id uuid NOT NULL | created_at timestamp with time zone NOT NULL =now()",
+    "banderas": "FK_SIN_INDICE + NOMBRE_DE_DESCARTE"
+  },
+  {
+    "esquema": "public",
+    "tabla": "product_aliases",
+    "filas_aprox": 35,
+    "num_columnas": 14,
+    "llave_primaria": "id",
+    "relaciones": "household_id -> public.households(id) | created_by -> public.profiles(id) [SIN INDICE]",
+    "reglas": "CHECK ((category = ANY (ARRAY['frutas_y_verduras'::text, 'lacteos'::text, 'carnes'::text, 'despensa'::text, 'bebidas'::text, 'limpieza'::text, 'higiene'::text, 'otros'::text]))) | UNIQUE (household_id, alias)",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | household_id uuid NOT NULL | alias text NOT NULL | canonical_name text NOT NULL | quantity text NOT NULL ='1'::text | unit text NOT NULL ='pieza'::text | category text NOT NULL | created_by uuid NOT NULL | created_at timestamp with time zone NOT NULL =now() | normalized_name text NOT NULL | default_note text NOT NULL =''::text | usage_count integer NOT NULL =0 | last_used_at timestamp with time zone | updated_at timestamp with time zone NOT NULL =now()",
+    "banderas": "FK_SIN_INDICE + INDICE_DUPLICADO"
+  },
+  {
+    "esquema": "public",
+    "tabla": "profiles",
+    "filas_aprox": 5,
+    "num_columnas": 4,
+    "llave_primaria": "id",
+    "relaciones": "id -> auth.users(id)",
+    "reglas": "(sin reglas)",
+    "columnas": "id uuid NOT NULL | email text NOT NULL | display_name text | created_at timestamp with time zone NOT NULL =now()",
+    "banderas": null
+  },
+  {
+    "esquema": "public",
+    "tabla": "shopping_estimate_items",
+    "filas_aprox": 58,
+    "num_columnas": 14,
+    "llave_primaria": "id",
+    "relaciones": "shopping_item_id -> public.shopping_items(id) [SIN INDICE] | estimate_id -> public.shopping_estimates(id)",
+    "reglas": "CHECK ((retailer = ANY (ARRAY['walmart'::text, 'alsuper'::text]))) | CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric))) | CHECK ((status = ANY (ARRAY['priced'::text, 'unavailable'::text, 'not_found'::text]))) | UNIQUE (estimate_id, shopping_item_id)",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | estimate_id uuid NOT NULL | shopping_item_id uuid NOT NULL | retailer text | matched_title text | source_url text | unit_price numeric(10,2) | line_total numeric(10,2) | price_per_base_unit numeric(10,4) | captured_at timestamp with time zone | confidence numeric(4,3) NOT NULL =0 | status text NOT NULL | history_average_30d numeric(10,2) | history_min_30d numeric(10,2)",
+    "banderas": "FK_SIN_INDICE"
+  },
+  {
+    "esquema": "public",
+    "tabla": "shopping_estimates",
+    "filas_aprox": 10,
+    "num_columnas": 12,
+    "llave_primaria": "id",
+    "relaciones": "household_id -> public.households(id) [SIN INDICE] | shopping_list_id -> public.shopping_lists(id)",
+    "reglas": "CHECK ((status = ANY (ARRAY['ready'::text, 'partial'::text, 'unavailable'::text]))) | CHECK ((currency = 'MXN'::text))",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | household_id uuid NOT NULL | shopping_list_id uuid NOT NULL | status text NOT NULL | minimum_total numeric(10,2) | estimated_total numeric(10,2) | maximum_total numeric(10,2) | priced_items integer NOT NULL =0 | total_items integer NOT NULL =0 | currency text NOT NULL ='MXN'::text | created_at timestamp with time zone NOT NULL =now() | expires_at timestamp with time zone NOT NULL",
+    "banderas": "FK_SIN_INDICE"
+  },
+  {
+    "esquema": "public",
+    "tabla": "shopping_items",
+    "filas_aprox": 51,
+    "num_columnas": 14,
+    "llave_primaria": "id",
+    "relaciones": "shopping_list_id -> public.shopping_lists(id) | added_by -> public.profiles(id) [SIN INDICE] | purchased_by -> public.profiles(id) [SIN INDICE]",
+    "reglas": "CHECK ((category = ANY (ARRAY['frutas_y_verduras'::text, 'lacteos'::text, 'carnes'::text, 'despensa'::text, 'bebidas'::text, 'limpieza'::text, 'higiene'::text, 'otros'::text]))) | CHECK ((status = ANY (ARRAY['pending'::text, 'purchased'::text, 'omitted'::text])))",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | shopping_list_id uuid NOT NULL | name text NOT NULL | quantity text | unit text NOT NULL ='pieza'::text | category text NOT NULL | note text NOT NULL =''::text | is_purchased boolean NOT NULL =false | added_by uuid NOT NULL | purchased_by uuid | created_at timestamp with time zone NOT NULL =now() | updated_at timestamp with time zone NOT NULL =now() | purchased_at timestamp with time zone | status text NOT NULL ='pending'::text",
+    "banderas": "FK_SIN_INDICE"
+  },
+  {
+    "esquema": "public",
+    "tabla": "shopping_lists",
+    "filas_aprox": 2,
+    "num_columnas": 10,
+    "llave_primaria": "id",
+    "relaciones": "completed_by -> public.profiles(id) [SIN INDICE] | household_id -> public.households(id) | created_by -> public.profiles(id) [SIN INDICE]",
+    "reglas": "CHECK ((status = ANY (ARRAY['active'::text, 'completed'::text])))",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | household_id uuid NOT NULL | title text NOT NULL | status text NOT NULL | note text | created_by uuid NOT NULL | completed_by uuid | created_at timestamp with time zone NOT NULL =now() | updated_at timestamp with time zone NOT NULL =now() | completed_at timestamp with time zone",
+    "banderas": "FK_SIN_INDICE"
+  },
+  {
+    "esquema": "public",
+    "tabla": "shopping_price_snapshots",
+    "filas_aprox": 150,
+    "num_columnas": 14,
+    "llave_primaria": "id",
+    "relaciones": "household_id -> public.households(id)",
+    "reglas": "CHECK ((retailer = ANY (ARRAY['walmart'::text, 'alsuper'::text]))) | CHECK ((price >= (0)::numeric)) | CHECK (((promo_price IS NULL) OR (promo_price >= (0)::numeric))) | CHECK ((availability = ANY (ARRAY['available'::text, 'unavailable'::text, 'unknown'::text]))) | CHECK (((confidence >= (0)::numeric) AND (confidence <= (1)::numeric)))",
+    "columnas": "id uuid NOT NULL =gen_random_uuid() | household_id uuid NOT NULL | normalized_product_name text NOT NULL | retailer text NOT NULL | source_url text NOT NULL | title text NOT NULL | brand text | package_quantity numeric | package_unit text | price numeric(10,2) NOT NULL | promo_price numeric(10,2) | availability text NOT NULL ='unknown'::text | captured_at timestamp with time zone NOT NULL =now() | confidence numeric(4,3) NOT NULL =0",
+    "banderas": "TIPO_SOSPECHOSO(package_unit(text))"
+  }
+]
