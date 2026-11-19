@@ -62,14 +62,14 @@ La promesa principal es **recordar y ahorrar tiempo**:
 - **Exporta** lista, historial y respaldo JSON.
 - **Cambia** entre tema claro, oscuro y minimalista.
 - **Instala** la app como PWA (manifest) y abre el mandado con un atajo NFC.
-- **Consulta sin conexión** en modo lectura: sin red se bloquean los cambios (no hay service worker ni cola offline).
+- **Detecta** la falta de conexión y bloquea los cambios peligrosos (no hay service worker ni cola offline).
 - Autenticación con Supabase Auth y sesión persistente.
 
 ## 🤖 IA
 
 Siete funciones de IA integradas en momentos concretos del flujo.
 
-#### 1. Captura de productos en lenguaje natural
+### 1. Captura de productos en lenguaje natural
 
 En una sola frase se pueden capturar varios productos:
 
@@ -88,7 +88,7 @@ La IA devuelve por producto:
 
 Si la frase es clara, se puede guardar directamente. Si es ambigua, aparece una vista previa editable antes de agregarla a la lista.
 
-#### 2. Memoria personalizada de cada casa
+### 2. Memoria personalizada de cada casa
 
 Markelyst aprende del uso real de una casa, no de una lista genérica:
 
@@ -100,7 +100,7 @@ Markelyst aprende del uso real de una casa, no de una lista genérica:
 
 El autocompletado sugiere primero los productos conocidos de la casa. Cada sugerencia muestra por qué aparece y se puede corregir.
 
-#### 3. Reposición inteligente y explicable
+### 3. Reposición inteligente y explicable
 
 El planificador analiza compras reales para proponer un borrador de reposición. No agrega nada automáticamente.
 
@@ -118,7 +118,7 @@ La persona puede:
 - cambiar el intervalo;
 - revisar el razonamiento antes de confirmar.
 
-#### 4. Comprender referencias humanas al historial
+### 4. Comprender referencias humanas al historial
 
 El parser reconoce frases habituales y errores comunes:
 
@@ -130,7 +130,7 @@ El parser reconoce frases habituales y errores comunes:
 
 “Lo de la vez pasada” recupera únicamente la ocasión de compra más reciente y evita repetir productos que ya están pendientes.
 
-#### 5. Revisión asistida del historial
+### 5. Revisión asistida del historial
 
 La IA puede detectar problemas en compras antiguas, por ejemplo nombres duplicados o presentaciones inconsistentes. Las sugerencias son parciales y editables:
 
@@ -141,7 +141,7 @@ La IA puede detectar problemas en compras antiguas, por ejemplo nombres duplicad
 
 Una sugerencia inválida no bloquea ni modifica todo el historial.
 
-#### 6. Resumen del historial bajo demanda
+### 6. Resumen del historial bajo demanda
 
 Desde Historial se puede pedir un resumen de los últimos 30 días:
 
@@ -151,7 +151,7 @@ Desde Historial se puede pedir un resumen de los últimos 30 días:
 
 El resumen no se ejecuta constantemente: se solicita manualmente y se conserva en caché durante 24 horas.
 
-#### 7. Entrada por voz
+### 7. Entrada por voz
 
 La app puede transcribir una frase de compra desde el navegador y pasarla por el mismo flujo de interpretación. La voz no agrega productos por sí sola: termina en la misma revisión y confirmación que el texto.
 
@@ -175,7 +175,7 @@ Confianza + validaciones deterministas
                               Confirmación del usuario
 ```
 
-#### Principios de seguridad y control
+### Principios de seguridad y control
 
 - La IA corre únicamente en rutas del servidor.
 - Nunca recibe contraseñas, tokens de sesión ni la base completa.
