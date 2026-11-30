@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" alt="TypeScript" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
   <img src="https://img.shields.io/badge/Supabase-Auth_·_Postgres_·_RLS-3FCF8E?logo=supabase&logoColor=white" alt="Supabase" />
-  <img src="https://img.shields.io/badge/OpenAI-structured_output-412991?logo=openai&logoColor=white" alt="OpenAI" />
+  <img src="https://img.shields.io/badge/Gemini-structured_output-1A73E8?logo=googlegemini&logoColor=white" alt="Gemini" />
   <img src="https://img.shields.io/badge/PWA-instalable-5A0FC8?logo=pwa&logoColor=white" alt="PWA" />
   <img src="https://img.shields.io/badge/Vercel-deploy-000000?logo=vercel&logoColor=white" alt="Vercel" />
 </p>
@@ -221,7 +221,7 @@ flowchart LR
         MW["middleware.ts<br/>landing, sesión y guard de /casa"]
         RT["Route Handlers app/api/<br/>auth · household · list · items · products · shopping · ai"]
         DATA["lib/data.ts<br/>dominio"]
-        SRV["lib/server/<br/>auth · openai · ai-schemas"]
+        SRV["lib/server/<br/>auth · ai · ai-schemas"]
     end
 
     subgraph Supa["Supabase"]
@@ -281,7 +281,7 @@ app/api/shopping/replenishment/route.ts            Reposición explicable
 | UI | Tailwind CSS 3, shadcn + Base UI, `motion` / Framer Motion, `lucide-react` |
 | Formularios | `react-hook-form` |
 | Backend | Supabase: Auth, PostgreSQL, RPC, triggers y RLS (`@supabase/ssr`) |
-| IA | SDK de `openai` (modelo por defecto `gpt-5-nano`), transcripción de voz |
+| IA | Gemini API (modelo por defecto `gemini-3.5-flash-lite`, salida JSON estructurada); transcripción de voz con OpenAI Realtime |
 | Pruebas | `node --test` con TypeScript nativo |
 | Deploy | Vercel |
 
@@ -334,8 +334,9 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 # NEXT_PUBLIC_SUPABASE_ANON_KEY=
 
 # IA opcional; solo se leen en el servidor.
-OPENAI_API_KEY=
-OPENAI_MODEL=                      # ejemplo: gpt-5-nano
+GEMINI_API_KEY=
+GEMINI_MODEL=                      # ejemplo: gemini-3.5-flash-lite
+OPENAI_API_KEY=                    # solo dictado por voz
 OPENAI_TRANSCRIPTION_MODEL=
 AI_FEATURES_ENABLED=               # true / false
 ```

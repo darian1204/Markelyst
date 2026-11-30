@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getHistorySummaryData, getHousehold } from "@/lib/data";
 import { getSessionUser } from "@/lib/server/auth";
 import { buildLocalHistorySummary } from "@/lib/server/ai-schemas";
-import { isAiEnabled, summarizeHistoryWithAi } from "@/lib/server/openai";
+import { isAiEnabled, summarizeHistoryWithAi } from "@/lib/server/ai";
 import type { HistorySummaryResponse, ItemCategory } from "@/lib/types";
 
 export const runtime = "nodejs";

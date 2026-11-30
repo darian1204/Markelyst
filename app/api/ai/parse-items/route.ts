@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { findProductAliases, getHousehold, getReplenishmentPreferences, listPurchaseHistory, searchHouseholdProducts } from "@/lib/data";
 import { getSessionUser } from "@/lib/server/auth";
-import { parseItemsWithAi, isAiEnabled } from "@/lib/server/openai";
+import { parseItemsWithAi, isAiEnabled } from "@/lib/server/ai";
 import { cleanCapturedProductName, combineProductNotes, estimateProductConfidence, extractExplicitProductDetails, extractVariantNote, inferProductDetails, normalizeProductName, parseLocalProducts, searchGlobalProductCatalog, shouldUseAiForProductText, splitProductText } from "@/lib/product-utils";
 import type { AiItem, AliasSuggestion, HouseholdProduct, ItemDraft } from "@/lib/types";
 import { buildPreviousPurchaseDrafts, buildReplenishmentSuggestions, classifyRoutineReplenishmentRequest } from "@/lib/replenishment";

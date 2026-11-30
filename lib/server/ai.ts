@@ -1,41 +1,60 @@
 import "server-only";
 
-import OpenAI from "openai";
 import type { AiItem, HistorySummaryData, HouseholdProduct, PurchaseHistoryItem } from "@/lib/types";
 import { historyCleanupSchema, historySummarySchema, parseItemsSchema, validateAiItems, validateHistoryCleanup, validateHistorySummary } from "./ai-schemas";
 
-const DEFAULT_MODEL = "gpt-5-nano";
+// Medido 2026-11-30: ~1.6 s con buena comprensión; los "flash" completos daban 503/20 s+ en free tier.
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
+// El producto tiene fallback local: fallar rápido es mejor que duplicar la espera con un retry opaco.
+const REQUEST_TIMEOUT_MS = 18_000;
 
-function getClient() {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) return null;
-  // El producto tiene fallback local: fallar rápido es mejor que duplicar la espera con un retry opaco.
-  return new OpenAI({ apiKey, timeout: 18_000, maxRetries: 0 });
+function getApiKey() {
+  return process.env.GEMINI_API_KEY?.trim() || null;
 }
 
 export function isAiEnabled() {
-  return process.env.AI_FEATURES_ENABLED !== "false" && Boolean(process.env.OPENAI_API_KEY);
+  return process.env.AI_FEATURES_ENABLED !== "false" && Boolean(getApiKey());
 }
 
 function getModel() {
-  return process.env.OPENAI_MODEL?.trim() || DEFAULT_MODEL;
+  return process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
 }
 
-async function requestStructured(instructions: string, input: string, name: string, schema: Record<string, unknown>, maxOutputTokens = 900) {
-  const client = getClient();
-  if (!client || !isAiEnabled()) return null;
-  const model = getModel();
-  const response = await client.responses.create({
-    model,
-    instructions,
-    input,
-    max_output_tokens: maxOutputTokens,
-    ...(model.startsWith("gpt-5") ? { reasoning: { effort: "minimal" as const } } : {}),
-    store: false,
-    text: { format: { type: "json_schema", name, strict: true, schema } },
+// Opcional ("low" | "medium" | "high"); cada modelo acepta niveles distintos, así que solo se envía si se configura.
+function getThinkingConfig() {
+  const level = process.env.GEMINI_THINKING_LEVEL?.trim();
+  return level ? { thinkingConfig: { thinkingLevel: level } } : {};
+}
+
+type GeminiResponse = {
+  candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
+  error?: { code?: number; message?: string };
+};
+
+async function requestStructured(instructions: string, input: string, _name: string, schema: Record<string, unknown>, maxOutputTokens = 900) {
+  const apiKey = getApiKey();
+  if (!apiKey || !isAiEnabled()) return null;
+  const response = await fetch(`${GEMINI_ENDPOINT}/${encodeURIComponent(getModel())}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: instructions }] },
+      contents: [{ role: "user", parts: [{ text: input }] }],
+      generationConfig: {
+        maxOutputTokens,
+        responseMimeType: "application/json",
+        responseJsonSchema: schema,
+        ...getThinkingConfig(),
+      },
+    }),
   });
-  if (!response.output_text) throw new Error("Respuesta vacía del modelo.");
-  return JSON.parse(response.output_text) as unknown;
+  const data = (await response.json().catch(() => ({}))) as GeminiResponse;
+  if (!response.ok) throw new Error(`Gemini ${response.status}: ${data.error?.message ?? response.statusText}`);
+  const text = data.candidates?.[0]?.content?.parts?.filter((part) => !part.thought).map((part) => part.text ?? "").join("").trim();
+  if (!text) throw new Error(`Respuesta vacía del modelo (${data.candidates?.[0]?.finishReason ?? "sin candidato"}).`);
+  return JSON.parse(text) as unknown;
 }
 
 export async function parseItemsWithAi(text: string, mode: "parse" | "correct" = "parse", catalogMatches: HouseholdProduct[] = []): Promise<{ items: AiItem[]; needs_review: boolean } | null> {

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getHousehold, listPurchaseHistory } from "@/lib/data";
 import { buildLocalHistoryCleanup } from "@/lib/server/ai-schemas";
 import { getSessionUser } from "@/lib/server/auth";
-import { isAiEnabled, reviewHistoryWithAi } from "@/lib/server/openai";
+import { isAiEnabled, reviewHistoryWithAi } from "@/lib/server/ai";
 import type { HistoryCleanupResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
